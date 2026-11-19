@@ -1,0 +1,14 @@
+/dist/
+/tecnomail
+/tecnomail.exe
+/tecnomail.sqlite*
+/tecnomail.lock
+*.pem
+*.key
+.env
+/.test-output/
+/e2e/node_modules/
+/e2e/playwright-report/
+.directory
+/.claude/settings.local.json
+/graft/.cache/

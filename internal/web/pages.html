@@ -1,0 +1,395 @@
+{{define "head"}}<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"historyCacheSize":0,"historyRestoreAsHxRequest":false,"selfRequestsOnly":true}'>
+  <title>{{if .}}{{.}} · {{end}}Tecnomail</title>
+  <link rel="stylesheet" href="/assets/app.css">
+  <script src="/assets/htmx.min.js" defer></script>
+</head>
+{{end}}
+
+{{define "brand"}}
+<div class="brand"><span class="brand-mark">{{template "icon" "brand"}}</span><div><strong>Tecnomail</strong><small>GTEC · Portos do Paraná</small></div></div>
+{{end}}
+
+{{define "login"}}
+{{template "head" "Acesso"}}
+<body class="access-page" hx-history="false">
+{{template "icons" .}}
+<main class="access-card">
+  {{template "brand"}}
+  <div class="access-copy">
+  {{if .Setup}}<h1>Configurar o painel</h1><p>Copie o código exibido no terminal e defina a senha que protege o cofre local.</p>
+  {{else}}<h1>Acessar o painel</h1><p>Informe a senha de acesso da estação de trabalho.</p>{{end}}
+  </div>
+  {{if .Error}}<p class="alert alert-error" role="alert">{{.Error}}</p>{{end}}
+  <form method="post" action="{{if .Setup}}/setup{{else}}/login{{end}}" class="form-stack">
+    {{if .Setup}}<label>Código do terminal<input required name="code" autocomplete="off" spellcheck="false"></label>{{end}}
+    <label>Senha de acesso<input required {{if .Setup}}minlength="12" autocomplete="new-password"{{else}}autocomplete="current-password"{{end}} maxlength="128" type="password" name="password"></label>
+    {{if .Setup}}<label>Repita a senha<input required minlength="12" maxlength="128" type="password" name="confirm" autocomplete="new-password"></label>{{end}}
+    <button class="button primary">{{if .Setup}}Criar cofre{{else}}Entrar{{end}}{{template "icon" "arrow"}}</button>
+  </form>
+  <footer>{{template "icon" "shield"}} Acesso local protegido</footer>
+</main>
+</body></html>
+{{end}}
+
+{{define "shell"}}
+<body hx-history="false">
+{{template "icons" .}}
+<a class="skip" href="#content">Ir para o conteúdo</a>
+<div class="app-frame">
+{{template "sidebar" .}}
+<main id="content">
+{{end}}
+{{define "shellEnd"}}</main></div></body></html>{{end}}
+
+{{define "sidebar"}}
+<aside class="sidebar">
+  {{template "brand"}}
+  <nav aria-label="Navegação principal">
+    <div class="nav-caption">CAIXA DE ATENDIMENTO</div>
+    <a href="/?view=tasks" {{if eq .Page "tasks"}}aria-current="page"{{end}}>{{template "icon" "inbox"}}<span>Pendências</span>{{if .Counter.Pending}}<small>{{.Counter.Pending}}</small>{{end}}</a>
+    <a href="/?view=review" {{if eq .Page "review"}}aria-current="page"{{end}}>{{template "icon" "review"}}<span>Triagem manual</span>{{if .Counter.Review}}<small>{{.Counter.Review}}</small>{{end}}</a>
+    <a href="/?view=junk" {{if eq .Page "junk"}}aria-current="page"{{end}}>{{template "icon" "trash"}}<span>Descarte sugerido</span>{{if .Counter.Junk}}<small>{{.Counter.Junk}}</small>{{end}}</a>
+    <a href="/?view=history" {{if eq .Page "history"}}aria-current="page"{{end}}>{{template "icon" "history"}}<span>Histórico</span></a>
+    <a href="/?view=drafts" {{if eq .Page "drafts"}}aria-current="page"{{end}}>{{template "icon" "draft"}}<span>Rascunhos</span>{{if .Counter.Drafts}}<small>{{.Counter.Drafts}}</small>{{end}}</a>
+    <a href="/?view=discarded" {{if eq .Page "discarded"}}aria-current="page"{{end}}>{{template "icon" "repeat"}}<span>Descartes locais</span></a>
+    <a href="/?view=quarantine" {{if eq .Page "quarantine"}}aria-current="page"{{end}}>{{template "icon" "shield"}}<span>Quarentena</span>{{if .Counter.Quarantined}}<small>{{.Counter.Quarantined}}</small>{{end}}</a>
+    {{if .Counter.ToVerify}}<a href="/?view=verify" {{if eq .Page "verify"}}aria-current="page"{{end}}>{{template "icon" "bell"}}<span>Conferir no Expresso</span><small>{{.Counter.ToVerify}}</small></a>{{end}}
+    <div class="nav-caption secondary-caption">ORGANIZAÇÃO</div>
+    <a href="/?view=organize" {{if or (eq .Page "organize") (eq .Page "folder")}}aria-current="page"{{end}}>{{template "icon" "layers"}}<span>Pastas do Expresso</span></a>
+    <div class="nav-caption secondary-caption">AUTOMAÇÃO</div>
+    <a href="/?view=learning" {{if eq .Page "learning"}}aria-current="page"{{end}}>{{template "icon" "spark"}}<span>Aprendizados</span>{{if .Counter.Learning}}<small>{{.Counter.Learning}}</small>{{end}}</a>
+    <a href="/?view=retire" {{if eq .Page "retire"}}aria-current="page"{{end}}>{{template "icon" "clock"}}<span>Revisão após 30 dias</span>{{if .Counter.Retire}}<small>{{.Counter.Retire}}</small>{{end}}</a>
+    <a href="/settings" {{if eq .Page "settings"}}aria-current="page"{{end}}>{{template "icon" "settings"}}<span>Configurações</span></a>
+  </nav>
+  <div class="sidebar-footer">
+    <div class="account-icon">{{template "icon" "shield"}}</div>
+    <div class="account-label"><strong>Operação GTEC</strong><small>{{if .Demo}}Caixa fictícia{{else}}Acesso local{{end}}</small></div>
+    {{if not .Demo}}<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="icon-button" title="Sair" aria-label="Sair">{{template "icon" "exit"}}</button></form>{{end}}
+  </div>
+</aside>
+{{end}}
+
+{{define "top"}}
+<header class="topbar">
+  <div class="breadcrumbs"><span>Tecnomail</span>{{template "icon" "right"}}<strong>{{.Title}}</strong></div>
+  <div class="top-detail">{{if .Demo}}<span class="demo-tag">Demonstração</span>{{end}}{{template "icon" "calendar"}}{{.Date}}</div>
+</header>
+{{end}}
+
+{{define "dashboard"}}
+{{template "head" .Title}}
+{{template "shell" .}}
+{{template "workspace" .}}
+{{template "shellEnd"}}
+{{end}}
+
+{{define "workspace"}}
+{{template "top" .}}
+<div class="workspace">
+  <div class="page-title"><div><h1>{{.Title}}</h1><p>{{.Description}}</p></div>
+  {{if eq .Page "tasks"}}<a class="button outline refresh" href="/?view=tasks{{if .Filter}}&amp;category={{.Filter | urlquery}}{{end}}{{if .Query}}&amp;q={{.Query | urlquery}}{{end}}" hx-boost="true" hx-target="#content" hx-push-url="false">{{template "icon" "refresh"}} Atualizar fila</a>{{end}}</div>
+  {{if eq .Page "tasks"}}
+    <div hx-get="/operation" hx-trigger="every 12s" hx-target="#operation" hx-swap="outerHTML">{{template "operation" .}}</div>
+    <div class="stat-grid" aria-label="Resumo da caixa">
+      <a href="/?view=tasks" class="stat"><span class="tile-icon blue">{{template "icon" "inbox"}}</span><div><span>Pendências</span><strong>{{.Counter.Pending}}</strong>{{if .Counter.High}}<small class="urgent">{{.Counter.High}} de alta prioridade</small>{{else}}<small>Aguardam atendimento</small>{{end}}</div></a>
+      <a href="/?view=review" class="stat"><span class="tile-icon amber">{{template "icon" "review"}}</span><div><span>Triagem manual</span><strong>{{.Counter.Review}}</strong><small>Aguardam classificação</small></div></a>
+      <a href="/?view=junk" class="stat"><span class="tile-icon slate">{{template "icon" "trash"}}</span><div><span>Descarte sugerido</span><strong>{{.Counter.Junk}}</strong><small>Para sua revisão</small></div></a>
+      <a href="/?view=drafts" class="stat"><span class="tile-icon violet">{{template "icon" "draft"}}</span><div><span>Rascunhos</span><strong>{{.Counter.Drafts}}</strong><small>Respostas em preparação</small></div></a>
+    </div>
+  {{end}}
+  {{if eq .Page "learning"}}{{template "rules" .}}
+  {{else if eq .Page "organize"}}{{template "folders" .}}
+  {{else}}
+  {{if eq .Page "folder"}}<a class="back-link" href="/?view=organize">{{template "icon" "left"}} Todas as pastas</a>{{end}}
+  <div class="board {{if eq .Page "tasks"}}with-aside{{end}}">
+    {{template "queue" .}}
+    {{if eq .Page "tasks"}}
+    <aside class="board-side" aria-label="Categorias e notificações">
+      <section class="panel category-panel">
+        <div class="side-title"><h2>Por categoria</h2>{{template "icon" "layers"}}</div>
+        {{if .Categories}}
+          <div class="category-links" hx-boost="true" hx-target="#content">
+            <a href="/?view=tasks" {{if not .Filter}}aria-current="true"{{end}}><span class="category-icon">{{template "icon" "inbox"}}</span><span>Todas as pendências</span><b>{{.Counter.Pending}}</b></a>
+            {{range .Categories}}<a href="/?view=tasks&amp;category={{.Name | urlquery}}" {{if eq $.Filter .Name}}aria-current="true"{{end}}><span class="category-icon">{{template "icon" .Icon}}</span><span>{{.Name}}</span><b>{{.Count}}</b></a>{{end}}
+          </div>
+        {{else}}<p class="muted side-empty">As categorias aparecem conforme chegam novos atendimentos.</p>{{end}}
+      </section>
+      <section class="panel learning-callout">
+        <div class="side-title"><h2>Aprendizados</h2><span class="small-icon violet">{{template "icon" "spark"}}</span></div>
+        {{if .Counter.Learning}}<p>{{.Counter.Learning}} sugestão(ões) aguardando sua aprovação.</p>{{else}}<p>As sugestões aparecem quando suas correções revelam um padrão.</p>{{end}}
+        <a href="/?view=learning">Revisar aprendizados {{template "icon" "arrow"}}</a>
+      </section>
+    </aside>
+    {{end}}
+  </div>
+  {{end}}
+  <footer class="workspace-footer">{{template "icon" "shield"}} Painel local do GTEC <span>·</span> Expresso via IMAP</footer>
+</div>
+{{end}}
+
+{{define "operation"}}
+<section id="operation" class="operation" aria-label="Status da análise">
+  <span class="operation-icon">{{template "icon" "activity"}}</span>
+  <div class="operation-copy">
+    <div class="operation-title"><h2>Análise de e-mails</h2>
+    {{if .Operation.Running}}<span class="status running"><i></i>Em execução</span>
+    {{else if .Operation.Active}}{{if .Operation.InHours}}<span class="status running"><i></i>Ativa hoje</span>{{else}}<span class="status"><i></i>Agendada para hoje</span>{{end}}
+    {{else}}<span class="status"><i></i>Inativa</span>{{end}}</div>
+    <p>{{if .Operation.Message}}{{.Operation.Message}}{{else if not .Configured}}Configure a conta do Expresso para começar.{{else if not .LastSync.IsZero}}Última leitura em {{date .LastSync}} · De segunda a sexta, das {{.Hours.StartTime}} às {{.Hours.EndTime}}{{else}}Aguardando a primeira leitura · De segunda a sexta, das {{.Hours.StartTime}} às {{.Hours.EndTime}}{{end}}</p>
+  </div>
+  {{if not .Configured}}<a class="button primary" href="/settings">Configurar conexão {{template "icon" "arrow"}}</a>
+  {{else if .Operation.Active}}<form method="post" action="/pause"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="button outline">{{template "icon" "pause"}} Pausar análise</button></form>
+  {{else}}<form method="post" action="/activate"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="button primary" {{if not .CanActivate}}disabled title="Disponível de segunda a sexta antes das {{.Hours.EndTime}}"{{end}}>{{template "icon" "play"}} Ativar hoje</button></form>{{end}}
+</section>
+{{end}}
+
+{{define "queue"}}
+<section class="panel queue-panel" aria-labelledby="queue-title">
+  <header class="queue-top"><div><h2 id="queue-title">{{if .Filter}}{{.Filter}}{{else if eq .Page "tasks"}}Fila de atendimento{{else}}Mensagens{{end}}</h2>
+    {{if eq .Page "tasks"}}<p>Ordenada por prioridade e chegada.</p>{{end}}</div>
+    <form class="search" method="get" action="/" hx-get="/" hx-target="#content" hx-push-url="true">
+      <input type="hidden" name="view" value="{{.Page}}">
+      {{if .Folder}}<input type="hidden" name="folder" value="{{.Folder}}">{{end}}
+      {{if .Filter}}<input type="hidden" name="category" value="{{.Filter}}">{{end}}
+      <input aria-label="Buscar por assunto ou remetente" name="q" placeholder="Buscar mensagens" type="search" value="{{.Query}}" maxlength="160">
+      <button aria-label="Buscar" title="Buscar">{{template "icon" "search"}}</button>
+    </form>
+  </header>
+  {{if .Items}}<table>
+    <thead><tr><th scope="col">Mensagem</th>{{if eq .Page "tasks"}}<th scope="col">Prioridade</th>{{else if eq .Page "folder"}}<th scope="col">Classificação</th>{{end}}<th scope="col">Recebida</th><th class="chevron-col"><span class="sr-only">Abrir</span></th></tr></thead>
+    <tbody>{{range .Items}}
+      <tr>
+        <td><div class="message-cell"><span class="avatar">{{monogram .Sender}}</span><div class="message-label">
+          <a class="message-subject" href="/item/{{.ID}}">{{if .Subject}}{{.Subject}}{{else}}(Sem assunto){{end}}</a>
+          <div class="message-meta"><span class="sender">{{if .Sender}}{{.Sender}}{{else}}Remetente não informado{{end}}</span><span class="meta-dot"></span><span>{{.Category}}</span>{{if and (eq $.Page "drafts") .DraftOnExpresso.Valid}}<span class="thread-tag">No Expresso</span>{{end}}{{if .FollowUp}}<span class="thread-tag">{{template "icon" "repeat"}} Retorno</span>{{else if .Recurring}}<span class="thread-tag">{{template "icon" "repeat"}} Recorrência</span>{{end}}</div>
+        </div></div></td>
+        {{if eq $.Page "tasks"}}<td><span class="priority p-{{.Priority}}"><i></i>{{priority .Priority}}</span></td>{{else if eq $.Page "folder"}}<td>{{if .ResolvedAt.IsZero}}{{kindName .Kind}}{{else}}Atendida{{end}}</td>{{end}}
+        <td class="received">{{date .Received}}</td><td class="chevron-col">{{template "icon" "right"}}</td>
+      </tr>
+    {{end}}</tbody>
+  </table>
+  {{if or .HasMore .Offset}}<div class="pagination" hx-boost="true" hx-target="#content">
+    {{if .Offset}}<a class="button outline" href="/?view={{.Page}}&amp;category={{.Filter | urlquery}}&amp;folder={{.Folder | urlquery}}&amp;q={{.Query | urlquery}}&amp;before={{.Previous}}">{{template "icon" "left"}} Anterior</a>{{end}}
+    {{if .HasMore}}<a class="button outline" href="/?view={{.Page}}&amp;category={{.Filter | urlquery}}&amp;folder={{.Folder | urlquery}}&amp;q={{.Query | urlquery}}&amp;before={{.Next}}">Próxima {{template "icon" "right"}}</a>{{end}}
+  </div>{{end}}
+  {{else}}<div class="empty"><span class="tile-icon blue">{{template "icon" "inbox"}}</span><h3>Nenhuma mensagem nesta fila</h3>
+    {{if or .Query .Filter}}<p>Altere os filtros para encontrar outras mensagens.</p>
+    {{else if and (eq .Page "tasks") (not .Configured)}}<p>Salve a conexão com o Expresso e ative a análise para preencher a fila.</p>
+    {{else if and (eq .Page "tasks") .LastSync.IsZero}}<p>As mensagens aparecem após a primeira análise do Expresso.</p>
+    {{else}}<p>As mensagens aparecem aqui quando atendem aos critérios desta fila.</p>{{end}}
+  </div>{{end}}
+</section>
+{{end}}
+
+{{define "rules"}}
+<section class="panel rules-panel">
+  <div class="queue-top"><div><h2>Sugestões de classificação</h2><p>Regras aprovadas passam a classificar novas mensagens.</p></div></div>
+  {{if .Rules}}
+  {{range .Rules}}<article class="rule">
+    <span class="tile-icon violet">{{template "icon" "spark"}}</span>
+    <div class="rule-text"><h3>Assuntos com a palavra “{{.Term}}”</h3>
+    <p>Sugerir {{kindName .Kind}} · {{.Category}} · {{.Count}} assuntos corrigidos</p></div>
+    {{if eq .Status "pending"}}<form method="post" action="/learning/{{.ID}}" class="actions">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <button class="button outline" name="decision" value="rejected">Descartar sugestão</button>
+      <button class="button primary" name="decision" value="accepted">{{template "icon" "check"}} Aprovar</button>
+    </form>{{else}}<span class="status {{if eq .Status "accepted"}}running{{end}}"><i></i>{{if eq .Status "accepted"}}Aprovada{{else}}Descartada{{end}}</span>{{end}}
+  </article>{{end}}
+  {{else}}<div class="empty"><span class="tile-icon violet">{{template "icon" "spark"}}</span><h3>Nenhuma sugestão de aprendizado</h3><p>A análise procura padrões nas suas correções de triagem.</p></div>{{end}}
+</section>
+{{end}}
+
+{{define "settings"}}
+{{template "head" .Title}}
+{{template "shell" .}}
+{{template "top" .}}
+<div class="workspace narrow">
+  <div class="page-title"><div><h1>Configurações</h1><p>Conexão com a caixa institucional no Expresso.</p></div></div>
+  {{if .Notice}}<p class="alert alert-ok" role="status">{{.Notice}}</p>{{end}}
+  {{if .Error}}<p class="alert alert-error" role="alert">{{.Error}}</p>{{end}}
+  <section class="panel config-panel">
+    <div class="queue-top"><div><h2>Conta do Expresso</h2><p>Servidor IMAP expresso.pr.gov.br:993 · TLS</p></div><span class="tile-icon blue">{{template "icon" "inbox"}}</span></div>
+    <form method="post" action="/settings" class="form-stack card-body">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label>Endereço da conta<input type="email" name="login" autocomplete="off" required maxlength="254" value="{{.Login}}" placeholder="tecnologia@appa.pr.gov.br" {{if .Login}}readonly{{end}}></label>
+      <label>Senha IMAP<input type="password" name="secret" autocomplete="new-password" maxlength="512" {{if not .Configured}}required{{end}}>
+        {{if .Configured}}<small>Preencha para atualizar a senha já salva no cofre.</small>{{end}}</label>
+      <label>Outras pastas a excluir<textarea rows="3" name="exclude" placeholder="Uma pasta IMAP por linha">{{.Exclude}}</textarea><small>A Lixeira padrão e pastas marcadas como lixeira já são excluídas.</small></label>
+      <label class="check-row"><input type="checkbox" name="remote_writes" {{if .RemoteWrites}}checked{{end}}> Permitir operações manuais no Expresso</label>
+      <label class="check-row"><input type="checkbox" name="inbox_zero" {{if .InboxZero}}checked{{end}}> Inbox Zero · arquivar mensagens respondidas</label>
+      <p class="muted setting-help">Durante a análise, somente mensagens com resposta confirmada saem da Caixa de entrada. O Tecnomail cria a pasta <strong>Tecnomail-Quarentena</strong> no primeiro uso. A pasta deve permanecer fora das políticas de expurgo automático.</p>
+      <div class="actions"><button class="button primary" {{if .Demo}}disabled{{end}}>Salvar configuração</button></div>
+    </form>
+  </section>
+  <section class="panel config-panel">
+    <div class="queue-top"><div><h2>IA via OpenRouter</h2><p>{{.AI.Used}} de {{.AI.Limit}} chamadas reservadas hoje</p></div>
+    {{if .AI.Enabled}}<span class="status running"><i></i>Habilitada</span>{{else}}<span class="status"><i></i>Desabilitada</span>{{end}}</div>
+    <form method="post" action="/settings/ai" class="form-stack card-body">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label>Modelo de análise
+        <input name="model" value="{{.AI.Model}}" list="analysis-models" maxlength="141" autocomplete="off" spellcheck="false" placeholder="{{.AI.DefaultModel}}">
+        <small>Escolha uma sugestão ou digite o identificador de um modelo compatível do OpenRouter. Deixe em branco para usar Claude Haiku Latest.</small>
+      </label>
+      <datalist id="analysis-models">
+        <option value="{{.AI.DefaultModel}}" label="Claude Haiku Latest"></option>
+        <option value="typesafe/jev-1.14" label="TypeSafe Jev 1.14"></option>
+      </datalist>
+      <label>Chave do OpenRouter<input type="password" name="key" autocomplete="new-password" maxlength="226" {{if .AI.HasKey}}placeholder="Chave salva no cofre"{{end}}></label>
+      <label>Limite diário de chamadas<input class="number-input" type="number" min="1" max="250" name="limit" required value="{{.AI.Limit}}"></label>
+      <p class="alert">A IA recebe trechos do assunto e do corpo com mascaramento parcial. Confira as configurações de privacidade da chave no OpenRouter e selecione <strong>ZDR only</strong> antes de habilitar.</p>
+      <label class="check-row"><input type="checkbox" name="enabled" {{if .AI.Enabled}}checked{{end}}> Habilitar análise via OpenRouter</label>
+      {{if .AI.HasKey}}<label class="check-row"><input type="checkbox" name="remove_key"> Remover a chave e desabilitar a IA</label>{{end}}
+      <div class="actions"><button class="button primary" {{if .Demo}}disabled{{end}}>Salvar IA</button></div>
+    </form>
+  </section>
+  {{if .ShowNetwork}}
+  <section class="panel config-panel">
+    <div class="queue-top">
+      <div><h2>Acesso pela rede local</h2><p>HTTPS na porta 8443. O acesso nesta máquina continua em 127.0.0.1.</p></div>
+      {{if .Network.Running}}<span class="status running"><i></i>Disponível</span>{{else}}<span class="status"><i></i>{{if .Network.Enabled}}Indisponível{{else}}Desabilitado{{end}}</span>{{end}}
+    </div>
+    <form method="post" action="/settings/network" class="form-stack card-body">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      {{if .Network.Message}}<p class="alert" role="status">{{.Network.Message}}</p>{{end}}
+      <label class="check-row"><input type="checkbox" name="enabled" {{if .Network.Enabled}}checked{{end}}> Permitir acesso de outros computadores</label>
+      <label>Endereço desta máquina
+        <select name="address">
+          {{range .Network.Choices}}<option value="{{.}}" {{if eq . $.SuggestedIP}}selected{{end}}>{{.}}</option>{{else}}<option value="">Nenhum IPv4 privado encontrado</option>{{end}}
+        </select>
+      </label>
+      {{if .Network.URL}}<p>Endereço para os demais computadores <a href="{{.Network.URL}}">{{.Network.URL}}</a></p>{{end}}
+      {{if .Network.Fingerprint}}
+      <p class="muted setting-help">Instale o certificado público nos computadores autorizados antes de abrir o endereço da rede.</p>
+      <div class="network-certificate"><a href="/settings/network/certificate" class="button outline">Baixar certificado da rede</a>
+      <small>SHA-256 <code>{{.Network.Fingerprint}}</code></small></div>
+      {{end}}
+      <div class="actions"><button class="button primary">Salvar acesso pela rede</button></div>
+    </form>
+  </section>
+  {{end}}
+  <section class="panel config-panel">
+    <div class="queue-top"><div><h2>Horário de análise</h2><p>De segunda a sexta, no relógio do computador que executa o Tecnomail.</p></div></div>
+    <form id="analysis-hours" method="post" action="/settings/hours" class="form-stack card-body">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <div class="hours-fields">
+        <label>Início<input type="time" name="start" value="{{.Hours.StartTime}}" min="00:00" max="23:59" step="60" required></label>
+        <label>Fim<input type="time" name="end" value="{{.Hours.EndTime}}" min="00:00" max="23:59" step="60" required></label>
+      </div>
+      <p class="muted setting-help">Clique em Ativar hoje a cada dia de trabalho. A análise para no horário de fim.</p>
+      <div class="actions"><button class="button primary">Salvar horário</button></div>
+    </form>
+  </section>
+  <script src="/assets/hours.js" defer></script>
+</div>
+{{template "shellEnd"}}
+{{end}}
+
+{{define "detail"}}
+{{template "head" .Title}}
+{{template "shell" .}}
+{{template "top" .}}
+<div class="workspace detail-workspace">
+  <a href="{{if .Item.Quarantined}}/?view=quarantine{{else if .Item.Discarded}}/?view=discarded{{else if or .Superseded (not .Item.ResolvedAt.IsZero)}}/?view=history{{else if eq .Item.Kind "review"}}/?view=review{{else if eq .Item.Kind "junk"}}/?view=junk{{else if eq .Item.Kind "history"}}/?view=history{{else}}/{{end}}" class="back-link">{{template "icon" "left"}} Voltar à fila</a>
+  <div class="page-title"><div><h1>{{if .Item.Subject}}{{.Item.Subject}}{{else}}(Sem assunto){{end}}</h1><p>{{.Item.Folder}} · {{date .Item.Received}}</p></div></div>
+  {{if .Error}}<p class="alert alert-error" role="alert">{{.Error}}</p>{{end}}
+  <div class="board with-aside">
+  <div class="detail-content">
+    <section class="panel">
+      <header class="queue-top"><div class="message-cell"><span class="avatar">{{monogram .Item.Sender}}</span><div><h2>Mensagem original</h2><p>{{if .Item.Sender}}{{.Item.Sender}}{{else}}Remetente não informado{{end}}</p></div></div></header>
+      <div class="card-body">
+      {{if .Item.Body}}<div class="mail-body" hx-disable>{{.Item.Body}}</div>{{else}}<p class="muted">Corpo textual indisponível na prévia.</p>{{end}}
+      {{if .Item.BodyLimited}}<p class="alert">Prévia parcial ou corpo sem texto compatível. Consulte a mensagem completa no Expresso.</p>{{end}}
+      </div>
+    </section>
+    {{if and (not .Item.Discarded) (not .Item.Outgoing) (not .Item.DraftFolder)}}<section class="panel">
+      <header class="queue-top"><div><h2>Rascunho de resposta</h2><p>{{if .Item.DraftOnExpresso.Valid}}Cópia disponível no Expresso. Edições neste formulário alteram o texto local.{{else}}Salvo no Tecnomail para revisão.{{end}}</p></div>{{if .Item.DraftOnExpresso.Valid}}<span class="status running"><i></i>No Expresso</span>{{else if .Item.Draft}}<span class="status running"><i></i>Pendente</span>{{end}}</header>
+      <form method="post" action="/item/{{.Item.ID}}" class="form-stack card-body">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <label for="draft" class="sr-only">Texto do rascunho</label>
+        <textarea id="draft" name="draft" rows="5" maxlength="6000" placeholder="Escreva a resposta para revisar depois." {{if .CanVerify}}readonly{{end}}>{{.Item.Draft}}</textarea>
+        {{if not .CanVerify}}<div class="actions">{{if not .Item.Draft}}<button class="button outline" name="action" value="draft_template">Usar modelo de resposta</button>{{end}}<button class="button outline" name="action" value="draft">{{template "icon" "draft"}} Salvar rascunho</button></div>{{end}}
+      </form>
+      {{if .CanExportDraft}}<form method="post" action="/item/{{.Item.ID}}/expresso" class="card-body actions">
+        {{template "remoteFields" .}}
+        <button class="button outline" name="action" value="export_draft">{{template "icon" "draft"}} Copiar rascunho salvo para o Expresso</button>
+      </form>{{end}}
+    </section>{{end}}
+  </div>
+  <aside class="board-side">
+    {{if or .CanMove .CanRestore .CanVerify .Item.Quarantined .Mail.ID}}
+    <section class="panel disposition">
+      <div class="side-title"><h2>No Expresso</h2><span class="small-icon blue">{{template "icon" "shield"}}</span></div>
+      <div class="disposition-meta">
+        {{if .Item.Quarantined}}<p>Em quarentena em <strong>{{.Item.RemoteLocation.Folder}}</strong>.{{if .Item.AutoMoved}} Movida pelo Inbox Zero após confirmação de resposta.{{end}}</p>{{end}}
+        {{if .CanVerify}}<p class="alert" role="status">{{if .Mail.Note}}{{.Mail.Note}}{{else}}O resultado desta operação ainda precisa ser confirmado.{{end}}</p>
+        {{else if .Mail.Note}}<p class="alert" role="status">{{.Mail.Note}}</p>
+        {{else if eq .Mail.Action "restore"}}<p class="alert alert-ok">Mensagem restaurada para {{.Item.RemoteLocation.Folder}}.</p>{{end}}
+        {{if and .Item.Quarantined (not .CanRestore) (not .CanVerify)}}<p>Habilite as operações manuais nas configurações para restaurar.</p>{{end}}
+      </div>
+      {{if or .CanMove .CanRestore .CanVerify}}
+      <form method="post" action="/item/{{.Item.ID}}/expresso" class="form-stack">
+        {{template "remoteFields" .}}
+        {{if .CanVerify}}<button class="button primary" name="action" value="verify">{{template "icon" "search"}} Verificar no Expresso</button>
+        {{else if .CanRestore}}<button class="button primary" name="action" value="restore">{{template "icon" "repeat"}} Restaurar pasta original</button>
+        {{else if .CanMove}}<button class="button outline" name="action" value="quarantine">{{template "icon" "shield"}} Mover para quarentena</button>{{end}}
+      </form>{{end}}
+    </section>{{end}}
+    <section class="panel disposition">
+      <div class="side-title"><h2>Classificação</h2><span class="small-icon blue">{{template "icon" "layers"}}</span></div>
+      <div class="disposition-meta"><strong>{{kindName .Item.Kind}} · {{.Item.Category}}</strong><p>{{.Item.Reason}}</p>
+      {{if .Superseded}}<p class="alert"><a href="/item/{{.Item.SupersededBy}}">Abrir retorno mais recente</a></p>{{else if .Item.FollowUp}}<p class="alert">Retorno de uma conversa recente.</p>{{else if .Item.Recurring}}<p class="alert">Possível recorrência por assunto e remetente.</p>{{end}}
+      {{if not .Item.ResolvedAt.IsZero}}<span class="status running"><i></i>Concluída em {{date .Item.ResolvedAt}}</span>{{end}}</div>
+      {{if and (not .CanVerify) (not .Item.Quarantined)}}<form method="post" action="/item/{{.Item.ID}}" class="form-stack">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        {{if .Item.Discarded}}<button class="button primary" name="action" value="recover">{{template "icon" "repeat"}} Recuperar no painel</button>
+        {{else}}
+        {{if and (eq .Item.Kind "task") (not .Superseded)}}
+          {{if .Item.ResolvedAt.IsZero}}<button class="button primary" name="action" value="resolve">{{template "icon" "check"}} Marcar concluída</button>
+          {{else}}<button class="button outline" name="action" value="reopen">{{template "icon" "repeat"}} Reabrir pendência</button>{{end}}
+        {{end}}
+        <button class="button outline" name="action" value="discard">{{template "icon" "trash"}} Descartar no painel</button>
+        {{if and .InboxZero .InInbox}}
+          {{if .Item.KeepInbox}}<button class="button outline" name="action" value="resume_inbox">Permitir arquivamento automático</button>
+          {{else}}<button class="button outline" name="action" value="keep_inbox">Manter na Caixa de entrada</button>{{end}}
+        {{end}}
+        {{if and (not .Item.ResolvedAt.IsZero) (not .Item.RetireDismissed)}}<button class="button outline" name="action" value="keep">{{template "icon" "history"}} Manter no histórico</button>{{end}}
+        {{end}}
+      </form>{{end}}
+    </section>
+    {{if and (not .CanVerify) (not .Item.Discarded) (not .Item.Outgoing) (not .Item.DraftFolder)}}<section class="panel disposition">
+      <div class="side-title"><h2>Corrigir triagem</h2></div>
+      <form method="post" action="/item/{{.Item.ID}}" class="form-stack">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <label>Tipo<select name="kind"><option value="task" {{if eq .Item.Kind "task"}}selected{{end}}>Pendência</option><option value="history" {{if eq .Item.Kind "history"}}selected{{end}}>Histórico</option><option value="junk" {{if eq .Item.Kind "junk"}}selected{{end}}>Descarte sugerido</option><option value="review" {{if eq .Item.Kind "review"}}selected{{end}}>Triagem manual</option></select></label>
+        <label>Categoria<input required maxlength="80" name="category" value="{{.Item.Category}}"></label>
+        <button class="button outline" name="action" value="correct">Salvar classificação</button>
+      </form>
+    </section>{{end}}
+  </aside>
+  </div>
+</div>
+{{template "shellEnd"}}
+{{end}}
+
+{{define "remoteFields"}}
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="operation" value="{{.Item.LastRemote}}">
+{{end}}
+
+{{define "folders"}}
+<section class="panel queue-panel" aria-label="Pastas indexadas">
+  {{if .Folders}}
+  <table class="folder-table">
+    <thead><tr><th scope="col">Pasta</th><th scope="col">Pendências</th><th scope="col">Triagem</th><th scope="col">Histórico</th><th scope="col">Descarte sugerido</th><th scope="col">Total no painel</th></tr></thead>
+    <tbody>{{range .Folders}}<tr>
+      <td><a class="message-subject" href="/?view=folder&amp;folder={{.Name | urlquery}}">{{.Name}}</a></td>
+      <td>{{.Pending}}</td><td>{{.Review}}</td><td>{{.History}}</td><td>{{.Junk}}</td><td>{{.Total}}</td>
+    </tr>{{end}}</tbody>
+  </table>
+  {{else}}<div class="empty"><h3>Nenhuma pasta indexada</h3><p>As pastas aparecem depois da primeira leitura do Expresso.</p></div>{{end}}
+</section>
+{{end}}
