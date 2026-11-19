@@ -1,4 +1,4 @@
-# Tecnomail 0.3.3
+# Tecnomail 0.3.4
 
 Painel interno do GTEC para operar a caixa `tecnologia@appa.pr.gov.br`. O programa roda no terminal e serve a interface voltada para computadores desktop pela rede interna. O executável Go incorpora templates, HTMX, componentes com o tema shadcn/ui adaptado para HTML renderizado no servidor, fontes e o driver SQLite. O computador precisa manter o processo aberto. JavaScript, estilos e fontes são servidos pelo próprio aplicativo.
 
@@ -88,8 +88,8 @@ Go 1.26 ou posterior. Execute na raiz do código.
 ```bash
 go test ./...
 go vet ./...
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -o dist/tecnomail-linux-amd64 ./cmd/tecnomail
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -buildvcs=false -trimpath -o dist/tecnomail-windows-amd64.exe ./cmd/tecnomail
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "-s -w" -o dist/tecnomail-linux-amd64 ./cmd/tecnomail
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "-s -w" -o dist/tecnomail-windows-amd64.exe ./cmd/tecnomail
 ```
 
 ## Testes
