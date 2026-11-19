@@ -47,17 +47,16 @@ func TestThreadViaSentArrivingLater(t *testing.T) {
 	if !a.FollowUp || !b.FollowUp || !s.IsSuperseded(a) || b.Kind != Task {
 		t.Fatalf("thread not associated: source %+v; follow-up %+v", a, b)
 	}
-	b.Discarded = true
-	s.Items[b.ID] = b
+	s.Archive(b.ID)
 	if s.IsSuperseded(a) {
-		t.Fatal("discarding the new unresolved card hid the original")
+		t.Fatal("archiving the new unresolved card hid the original")
 	}
 }
 
 func TestRetirementIsOnlyARecommendation(t *testing.T) {
 	now := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC)
 	i := Item{Kind: Task, Category: "Acesso e senhas", Priority: 1, ResolvedAt: now.AddDate(0, 0, -30)}
-	if !i.RetireAt(now) || i.RetireAt(now.Add(-time.Second)) || i.Discarded {
+	if !i.RetireAt(now) || i.RetireAt(now.Add(-time.Second)) {
 		t.Fatal("incorrect retirement behavior")
 	}
 	i.Recurring = true
@@ -73,7 +72,7 @@ func TestEmailTextCannotBecomeALearningOrStateMutation(t *testing.T) {
 	s.Ingest([]Message{m})
 	s.Discover()
 	item := s.Items[m.Key()]
-	if item.Kind != Review || item.Body != body || item.Discarded || item.Draft != "" || len(s.Rules) != 0 {
+	if item.Kind != Review || item.Body != body || item.Draft != "" || len(s.Rules) != 0 {
 		t.Fatalf("untrusted text altered state: %+v", item)
 	}
 }
@@ -122,5 +121,18 @@ func TestSentReplyProofIsDirectAndToOriginalSender(t *testing.T) {
 	original.Folder = "Arquivo"
 	if original.CanAutoQuarantine() {
 		t.Fatal("automatic movement outside the inbox")
+	}
+}
+
+func TestMigrateTurnsLegacyDiscardIntoHistory(t *testing.T) {
+	s := NewState()
+	s.Items["a"] = Item{Kind: Junk, Discarded: true}
+	s.Items["q"] = Item{Kind: Junk, Discarded: true, Quarantined: true}
+	s.Migrate()
+	if a := s.Items["a"]; a.Discarded || a.Kind != History || a.Category != "Arquivadas" {
+		t.Fatalf("legacy discard not archived: %+v", a)
+	}
+	if q := s.Items["q"]; q.Discarded || q.Kind != Junk || !q.Quarantined {
+		t.Fatalf("quarantined item changed: %+v", q)
 	}
 }

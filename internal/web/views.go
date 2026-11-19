@@ -21,8 +21,8 @@ import (
 )
 
 type counter struct {
-	Pending, Review, Junk, History, Drafts, Learning, Retire, Discarded int
-	High, Quarantined, ToVerify                                         int
+	Pending, Review, Junk, History, Drafts, Learning, Retire int
+	High, Quarantined, ToVerify                              int
 }
 
 type category struct {
@@ -57,7 +57,9 @@ type page struct {
 	CanActivate                                                  bool
 	Operation                                                    worker.Status
 	Counter                                                      counter
-	Items                                                        []triage.Item
+	Items                                                        []queueRow
+	Queue                                                        queueLocation
+	BatchActions                                                 []batchAction
 	Categories                                                   []category
 	Rules                                                        []triage.Rule
 	Item                                                         triage.Item
@@ -74,12 +76,11 @@ var tabs = map[string][2]string{
 	"folder":     {"Mensagens da pasta", "Revise a classificação e os descartes sugeridos nesta pasta."},
 	"tasks":      {"Pendências", "Solicitações de TI que ainda precisam de atendimento."},
 	"review":     {"Triagem manual", "Mensagens que precisam de uma classificação."},
-	"junk":       {"Descarte sugerido", "Revise as sugestões antes de descartar mensagens no painel."},
+	"junk":       {"Descarte sugerido", "Revise as sugestões e arquive o que não é atendimento."},
 	"history":    {"Histórico", "Evidências, correspondência e atendimentos concluídos."},
 	"drafts":     {"Rascunhos", "Respostas salvas no painel para revisão."},
 	"learning":   {"Aprendizados", "Regras sugeridas a partir das suas correções de triagem."},
 	"retire":     {"Revisão após 30 dias", "Atendimentos simples concluídos que podem sair da fila local."},
-	"discarded":  {"Descartes locais", "Recupere uma mensagem para trazê-la de volta ao painel."},
 	"quarantine": {"Quarentena no Expresso", "Restaure mensagens para a pasta original."},
 	"verify":     {"Conferência no Expresso", "Operações que aguardam confirmação do resultado."},
 }
@@ -103,10 +104,6 @@ func basePage(state triage.State, sess session, status worker.Status, demo bool)
 		}
 		if item.Quarantined {
 			p.Counter.Quarantined++
-			continue
-		}
-		if item.Discarded {
-			p.Counter.Discarded++
 			continue
 		}
 		if item.Draft != "" && !item.DraftOnExpresso.Valid() {
@@ -167,75 +164,77 @@ func basePage(state triage.State, sess session, status worker.Status, demo bool)
 }
 
 func (s *Server) dashboard(w http.ResponseWriter, r *http.Request, sess session) {
+	s.renderDashboard(w, r, sess, readQueue(r.URL.Query()), http.StatusOK, "", "")
+}
+
+func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, sess session, queue queueLocation, status int, notice, problem string) {
 	state, err := s.store.Snapshot()
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
 	p := basePage(state, sess, s.worker.Status(), s.demo)
-	p.Page = r.URL.Query().Get("view")
-	if _, ok := tabs[p.Page]; !ok {
-		p.Page = "tasks"
-	}
+	p.Queue = queue
+	p.Page, p.Filter, p.Folder, p.Query = queue.View, queue.Category, queue.Folder, queue.Query
+	p.Notice, p.Error = notice, problem
 	p.Title, p.Description = tabs[p.Page][0], tabs[p.Page][1]
-	p.Filter = limited(r.URL.Query().Get("category"), 80)
-	if folder := r.URL.Query().Get("folder"); len(folder) <= 1024 && utf8.ValidString(folder) {
-		p.Folder = folder
-	}
 	if p.Page == "organize" {
 		p.Folders = summarizeFolders(state)
 	}
 	if p.Page == "folder" && p.Folder != "" {
 		p.Title = p.Folder
 	}
-	p.Query = limited(r.URL.Query().Get("q"), 160)
-	query := strings.ToLower(strings.TrimSpace(p.Query))
 	now := time.Now()
-	for _, item := range state.Items {
-		if !inView(item, p.Page, now, state.IsSuperseded(item), state.MailOperations[item.LastRemote].NeedsCheck()) ||
-			(p.Filter != "" && p.Filter != item.Category) || (p.Page == "folder" && item.Location().Folder != p.Folder) {
-			continue
-		}
-		if query != "" && !strings.Contains(strings.ToLower(item.Subject+" "+item.Sender+" "+item.Folder), query) {
-			continue
-		}
-		p.Items = append(p.Items, item)
-	}
-	slices.SortFunc(p.Items, func(a, b triage.Item) int {
-		if (p.Page == "tasks" || p.Page == "folder") && a.Priority != b.Priority {
+	items := queue.items(state, now)
+	slices.SortFunc(items, func(a, b triage.Item) int {
+		if queue.ByPriority && a.Priority != b.Priority {
 			return cmp.Compare(b.Priority, a.Priority)
 		}
 		return cmp.Or(b.Received.Compare(a.Received), strings.Compare(a.ID, b.ID))
 	})
-	const pageSize = 25
 	start := 0
-	if offset := r.URL.Query().Get("before"); offset != "" {
-		for i, item := range p.Items {
+	if offset := queue.Before; offset != "" {
+		for i, item := range items {
 			if item.ID == offset {
 				start = (i + 1) / pageSize * pageSize
 				break
 			}
 		}
 	}
-	if start >= len(p.Items) {
+	if start >= len(items) {
 		start = 0
 	}
-	end := min(len(p.Items), start+pageSize)
+	end := min(len(items), start+pageSize)
 	p.Offset = start
-	p.HasMore = end < len(p.Items)
+	p.HasMore = end < len(items)
 	// Links use a page boundary ID instead of an unbounded user offset.
 	if start > pageSize {
-		p.Previous = p.Items[start-pageSize-1].ID
+		p.Previous = items[start-pageSize-1].ID
 	}
 	if p.HasMore {
-		p.Next = p.Items[end-1].ID
+		p.Next = items[end-1].ID
 	}
-	p.Items = p.Items[start:end]
+	for _, item := range items[start:end] {
+		row := queueRow{Item: item, ReceivedLabel: receivedLabel(item.Received, now)}
+		for _, action := range batchActions[p.Page] {
+			if s.batchAllowed(state, item, action, now) {
+				row.Actions = append(row.Actions, action.Code)
+				if !slices.Contains(p.BatchActions, action) {
+					p.BatchActions = append(p.BatchActions, action)
+				}
+			}
+		}
+		p.Items = append(p.Items, row)
+	}
+	// Keep the action menu in the same order as selections and pages change.
+	p.BatchActions = slices.DeleteFunc(slices.Clone(batchActions[p.Page]), func(action batchAction) bool {
+		return !slices.Contains(p.BatchActions, action)
+	})
 	name := "dashboard"
 	if r.Header.Get("HX-Request") == "true" {
 		name = "workspace"
 	}
-	s.render(w, http.StatusOK, name, p)
+	s.render(w, status, name, p)
 }
 
 func summarizeFolders(state triage.State) []folderSummary {
@@ -244,7 +243,7 @@ func summarizeFolders(state triage.State) []folderSummary {
 		counts[name] = folderSummary{Name: name}
 	}
 	for _, item := range state.Items {
-		if item.Discarded || item.Quarantined || item.Location().Folder == "" {
+		if item.Quarantined || item.Location().Folder == "" {
 			continue
 		}
 		name := item.Location().Folder
@@ -279,9 +278,6 @@ func inView(item triage.Item, view string, now time.Time, superseded, verify boo
 	}
 	if item.Quarantined || view == "quarantine" {
 		return item.Quarantined && view == "quarantine"
-	}
-	if item.Discarded || view == "discarded" {
-		return item.Discarded && view == "discarded"
 	}
 	switch view {
 	case "folder":
@@ -576,65 +572,20 @@ var errAction = errors.New("ação inválida para este registro")
 
 func (s *Server) changeItem(w http.ResponseWriter, r *http.Request, _ session) {
 	id, action := r.PathValue("id"), r.PostForm.Get("action")
+	priority, _ := strconv.Atoi(r.PostForm.Get("priority"))
+	change := itemChange{Action: action, Kind: triage.Kind(r.PostForm.Get("kind")), Priority: priority,
+		Category: strings.TrimSpace(r.PostForm.Get("category")), Draft: strings.TrimSpace(strings.ToValidUTF8(r.PostForm.Get("draft"), "�"))}
 	err := s.store.Update(func(state *triage.State) error {
 		item, ok := state.Items[id]
 		if !ok {
 			return errUnknown
 		}
-		if item.Quarantined || state.MailOperations[item.LastRemote].NeedsCheck() || (item.Discarded && action != "recover") {
-			return errAction
+		if err := change.apply(state, item, time.Now()); err != nil {
+			return err
 		}
-		switch action {
-		case "keep_inbox", "resume_inbox":
-			if !strings.EqualFold(item.Location().Folder, "INBOX") {
-				return errAction
-			}
-			item.KeepInbox = action == "keep_inbox"
-		case "resolve":
-			if item.Kind != triage.Task || !item.ResolvedAt.IsZero() {
-				return errAction
-			}
-			item.ResolvedAt = time.Now()
-		case "reopen":
-			if item.Kind != triage.Task || item.ResolvedAt.IsZero() {
-				return errAction
-			}
-			item.ResolvedAt, item.RetireDismissed = time.Time{}, false
-		case "discard":
-			item.Discarded = true
-		case "recover":
-			if !item.Discarded {
-				return errAction
-			}
-			item.Discarded = false
-		case "keep":
-			item.RetireDismissed = true
-		case "draft_template":
-			if item.Outgoing || item.DraftFolder || item.Draft != "" {
-				return errAction
-			}
-			item.Draft = "Olá,\n\nRecebemos sua solicitação e vamos verificar o ocorrido. Se houver informações adicionais sobre o erro e o horário em que aconteceu, por favor compartilhe esses detalhes.\n\nEquipe GTEC"
-		case "draft":
-			if item.Outgoing || item.DraftFolder {
-				return errAction
-			}
-			item.Draft = strings.TrimSpace(strings.ToValidUTF8(r.PostForm.Get("draft"), "�"))
-			if len(item.Draft) > 6000 {
-				return errAction
-			}
-		case "correct":
-			kind := triage.Kind(r.PostForm.Get("kind"))
-			category := strings.TrimSpace(r.PostForm.Get("category"))
-			if !kind.Valid() || len(category) > 80 || category == "" || !utf8.ValidString(category) ||
-				strings.IndexFunc(category, unicode.IsControl) >= 0 || item.Outgoing || item.DraftFolder {
-				return errAction
-			}
-			state.Correct(id, kind, category)
-			return nil
-		default:
-			return errAction
+		if action == "priority" || action == "correct" {
+			state.Discover()
 		}
-		state.Items[id] = item
 		return nil
 	})
 	if err != nil {
@@ -642,6 +593,72 @@ func (s *Server) changeItem(w http.ResponseWriter, r *http.Request, _ session) {
 		return
 	}
 	s.redirect(w, r, "/item/"+id)
+}
+
+type itemChange struct {
+	Action, Category, Draft string
+	Kind                    triage.Kind
+	Priority                int
+}
+
+func (c itemChange) allowed(state triage.State, item triage.Item) bool {
+	if item.Quarantined || state.MailOperations[item.LastRemote].NeedsCheck() {
+		return false
+	}
+	switch c.Action {
+	case "keep_inbox", "resume_inbox":
+		return strings.EqualFold(item.Location().Folder, "INBOX")
+	case "resolve":
+		return item.Kind == triage.Task && item.ResolvedAt.IsZero() && !state.IsSuperseded(item)
+	case "reopen":
+		return item.Kind == triage.Task && !item.ResolvedAt.IsZero() && !state.IsSuperseded(item)
+	case "archive":
+		return !item.Outgoing && !item.DraftFolder && !(item.Kind == triage.History && item.ResolvedAt.IsZero())
+	case "keep":
+		return !item.ResolvedAt.IsZero() && !item.RetireDismissed
+	case "draft_template":
+		return !item.Outgoing && !item.DraftFolder && item.Draft == ""
+	case "draft":
+		return !item.Outgoing && !item.DraftFolder && len(c.Draft) <= 6000
+	case "correct":
+		return !item.Outgoing && !item.DraftFolder && c.Kind.Valid() && c.Category != "" && len(c.Category) <= 80 &&
+			utf8.ValidString(c.Category) && strings.IndexFunc(c.Category, unicode.IsControl) < 0
+	case "priority":
+		return item.Kind == triage.Task && !item.Outgoing && !item.DraftFolder && c.Priority >= 1 && c.Priority <= 3
+	default:
+		return false
+	}
+}
+
+func (c itemChange) apply(state *triage.State, item triage.Item, now time.Time) error {
+	if !c.allowed(*state, item) {
+		return errAction
+	}
+	switch c.Action {
+	case "keep_inbox", "resume_inbox":
+		item.KeepInbox = c.Action == "keep_inbox"
+	case "resolve":
+		item.ResolvedAt = now
+	case "reopen":
+		item.ResolvedAt, item.RetireDismissed = time.Time{}, false
+	case "archive":
+		state.Archive(item.ID)
+		return nil
+	case "keep":
+		item.RetireDismissed = true
+	case "draft_template":
+		item.Draft = "Olá,\n\nRecebemos sua solicitação e vamos verificar o ocorrido. Se houver informações adicionais sobre o erro e o horário em que aconteceu, por favor compartilhe esses detalhes.\n\nEquipe GTEC"
+	case "draft":
+		item.Draft = c.Draft
+	case "correct":
+		state.Correct(item.ID, c.Kind, c.Category)
+		return nil
+	case "priority":
+		state.SetPriority(item.ID, c.Priority)
+		return nil
+	}
+	state.Items[item.ID] = item
+	return nil
 }
 
 func (s *Server) learning(w http.ResponseWriter, r *http.Request, _ session) {
@@ -674,6 +691,28 @@ func (s *Server) actionError(w http.ResponseWriter, r *http.Request, err error) 
 		http.Error(w, "Ação inválida. Atualize o painel e tente novamente.", http.StatusBadRequest)
 	default:
 		s.internalError(w, r, err)
+	}
+}
+
+func formatDate(t time.Time) string {
+	if t.IsZero() {
+		return "—"
+	}
+	return t.Format("02/01 às 15:04")
+}
+
+func receivedLabel(received, now time.Time) string {
+	local := received.In(now.Location())
+	if local.IsZero() {
+		return formatDate(local)
+	}
+	switch local.Format(time.DateOnly) {
+	case now.Format(time.DateOnly):
+		return "Hoje"
+	case now.AddDate(0, 0, -1).Format(time.DateOnly):
+		return "Ontem"
+	default:
+		return formatDate(local)
 	}
 }
 

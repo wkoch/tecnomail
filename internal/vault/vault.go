@@ -220,6 +220,7 @@ func (s *Store) read() (triage.State, error) {
 	defer clear(data)
 	state := triage.NewState()
 	err = json.Unmarshal(data, &state)
+	state.Migrate()
 	return state, err
 }
 

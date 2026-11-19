@@ -86,7 +86,7 @@ func TestJournalSurvivesReopenAndPreventsReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := state.Items[item.ID]
-	if !got.Quarantined || !got.Discarded || got.Location().UID != 45 || state.MailOperations[last].Status != triage.MailDone ||
+	if !got.Quarantined || got.Location().UID != 45 || state.MailOperations[last].Status != triage.MailDone ||
 		backend.executed != 1 || backend.verified != 1 {
 		t.Fatalf("bad durable outcome: %+v, %+v", got, state.MailOperations[last])
 	}

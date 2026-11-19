@@ -1,6 +1,7 @@
 package triage
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -48,6 +49,10 @@ func includes(text string, terms ...string) bool {
 // Message text is input to a classifier. The return type has no commands,
 // network parameters, recipients, links or application actions.
 func classify(m Message, rules map[string]Rule) Item {
+	return applyLearnedPriority(classifyKind(m, rules), rules)
+}
+
+func classifyKind(m Message, rules map[string]Rule) Item {
 	item := Item{Message: m}
 	set := func(kind Kind, category, reason string, priority int) Item {
 		item.Kind, item.Category, item.Reason, item.Priority = kind, category, reason, priority
@@ -67,7 +72,7 @@ func classify(m Message, rules map[string]Rule) Item {
 
 	keys := make([]string, 0, len(rules))
 	for id, rule := range rules {
-		if rule.Status == "accepted" && rule.Kind.Valid() {
+		if rule.Status == "accepted" && rule.Priority == 0 && rule.Kind.Valid() {
 			keys = append(keys, id)
 		}
 	}
@@ -100,4 +105,27 @@ func classify(m Message, rules map[string]Rule) Item {
 	default:
 		return set(Review, "Triagem manual", "Não há sinais suficientes para sugerir uma classificação.", 0)
 	}
+}
+
+func applyLearnedPriority(item Item, rules map[string]Rule) Item {
+	if item.Kind != Task || item.PriorityAdjusted {
+		return item
+	}
+	var priority int
+	terms := features(subjectKey(item.Subject))
+	for _, rule := range rules {
+		if rule.Status != "accepted" || rule.Kind != Task || rule.Category != item.Category ||
+			rule.Priority < 1 || rule.Priority > 3 || !slices.Contains(terms, rule.Term) {
+			continue
+		}
+		if priority != 0 && priority != rule.Priority {
+			return item
+		}
+		priority = rule.Priority
+	}
+	if priority != 0 {
+		item.Priority, item.Learned = priority, true
+		item.Reason += " Prioridade ajustada por um aprendizado aprovado."
+	}
+	return item
 }

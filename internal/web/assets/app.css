@@ -47,7 +47,7 @@ h1 { font-size: 33px; font-weight: 750; line-height: 1.16; letter-spacing: -.025
 h2 { font-size: 19px; font-weight: 730; line-height: 1.25; }
 h3 { font-size: 16px; font-weight: 700; }
 small { font-size: 13px; }
-.icon { display: inline-block; flex: 0 0 auto; vertical-align: middle; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+.icon { display: inline-block; flex: 0 0 auto; vertical-align: middle; fill: currentColor; }
 .icon-library { position: absolute; overflow: hidden; pointer-events: none; }
 .sr-only, .skip:not(:focus) { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .skip:focus { position: fixed; z-index: 5; top: 6px; left: 6px; background: var(--card); padding: 10px 14px; }

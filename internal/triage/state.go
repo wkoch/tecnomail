@@ -60,12 +60,13 @@ type Item struct {
 	Category, Reason                  string
 	SupersededBy                      string
 	Priority                          int
-	Discarded                         bool
+	Discarded                         bool // legado: migrado por Migrate
 	ResolvedAt                        time.Time
 	RetireDismissed                   bool
 	Draft                             string
 	FollowUp, Recurring               bool
 	Manual, Learned                   bool
+	PriorityAdjusted                  bool
 	AnalyzedBy, AIAttemptDay          string
 	RemoteLocation, DraftOnExpresso   MailRef
 	Quarantined, KeepInbox, AutoMoved bool
@@ -75,15 +76,15 @@ type Item struct {
 
 func (i Item) RetireAt(now time.Time) bool {
 	return i.Kind == Task && i.Category == "Acesso e senhas" && i.Priority < 3 &&
-		i.SupersededBy == "" && !i.Discarded && !i.FollowUp && !i.Recurring && !i.RetireDismissed && !i.ResolvedAt.IsZero() &&
+		i.SupersededBy == "" && !i.FollowUp && !i.Recurring && !i.RetireDismissed && !i.ResolvedAt.IsZero() &&
 		!now.Before(i.ResolvedAt.AddDate(0, 0, 30))
 }
 
 type Rule struct {
 	ID, Term, Category string
 	Kind
-	Count  int
-	Status string
+	Priority, Count int
+	Status          string
 }
 
 type State struct {
@@ -106,7 +107,7 @@ func NewState() State {
 
 func (s State) IsSuperseded(item Item) bool {
 	newer, ok := s.Items[item.SupersededBy]
-	return ok && !newer.Discarded && newer.Kind == Task
+	return ok && newer.Kind == Task
 }
 
 type copyKey struct {
@@ -254,14 +255,15 @@ func (s *State) findReply(child Item, references map[string][]string) {
 	if child.Kind == Review && !child.Manual {
 		child.Kind, child.Category, child.Priority = Task, parent.Category, parent.Priority
 		child.Reason = "Nova mensagem em uma conversa de atendimento."
+		child = applyLearnedPriority(child, s.Rules)
 	}
-	if child.Kind != Task || child.Discarded {
+	if child.Kind != Task {
 		s.Items[child.ID], s.Items[parent.ID] = child, parent
 		return
 	}
 	// A return is a new pending card. When the prior request is still open,
 	// it remains visible in the history of the conversation.
-	if parent.ResolvedAt.IsZero() && child.ResolvedAt.IsZero() && !parent.Discarded {
+	if parent.ResolvedAt.IsZero() && child.ResolvedAt.IsZero() && parent.Kind == Task {
 		parent.SupersededBy = child.ID
 	}
 	s.Items[child.ID], s.Items[parent.ID] = child, parent
@@ -282,6 +284,30 @@ func subjectKey(s string) string {
 	}
 }
 
+// Migrate converte o descarte local antigo: a mensagem passa ao histórico e a
+// quarentena deixa de depender do marcador.
+func (s *State) Migrate() {
+	for id, item := range s.Items {
+		if !item.Discarded {
+			continue
+		}
+		item.Discarded = false
+		if !item.Quarantined {
+			item.Kind, item.Category, item.Manual = History, "Arquivadas", true
+			item.Reason, item.Priority, item.PriorityAdjusted = "Arquivada no painel.", 0, false
+		}
+		s.Items[id] = item
+	}
+}
+
+// Archive tira a mensagem da fila e a mantém no histórico, sem alterar o Expresso.
+func (s *State) Archive(id string) {
+	s.Correct(id, History, "Arquivadas")
+	item := s.Items[id]
+	item.Reason = "Arquivada no painel."
+	s.Items[id] = item
+}
+
 func (s *State) Correct(id string, kind Kind, category string) {
 	item := s.Items[id]
 	item.Kind, item.Category, item.Manual = kind, category, true
@@ -291,9 +317,19 @@ func (s *State) Correct(id string, kind Kind, category string) {
 		item.Priority = 1
 	}
 	if kind != Task {
-		item.Priority = 0
+		item.Priority, item.PriorityAdjusted = 0, false
 	}
 	s.Items[id] = item
+}
+
+func (s *State) SetPriority(id string, priority int) {
+	item := s.Items[id]
+	item.Priority, item.PriorityAdjusted = priority, true
+	s.Items[id] = item
+}
+
+func (r Rule) group() string {
+	return fmt.Sprintf("%s:%s:%d", r.Kind, r.Category, r.Priority)
 }
 
 // Discover proposes at most one rule per repeated correction. A proposal is
@@ -301,24 +337,53 @@ func (s *State) Correct(id string, kind Kind, category string) {
 func (s *State) Discover() {
 	counts := map[string]Rule{}
 	distinct := map[string]map[string]bool{}
+	priorities := map[[2]string]map[int]bool{}
+	record := func(rule Rule, subject string) {
+		key := fmt.Appendf(nil, "%s:%s:%s", rule.Term, rule.Kind, rule.Category)
+		if rule.Priority != 0 {
+			key = fmt.Appendf(key, ":priority:%d", rule.Priority)
+			scope := [2]string{rule.Term, rule.Category}
+			if priorities[scope] == nil {
+				priorities[scope] = map[int]bool{}
+			}
+			priorities[scope][rule.Priority] = true
+		}
+		rule.ID = fmt.Sprintf("%x", sha256.Sum256(key))
+		if distinct[rule.ID] == nil {
+			distinct[rule.ID] = map[string]bool{}
+		}
+		distinct[rule.ID][subject] = true
+		counts[rule.ID] = rule
+	}
 	for _, item := range s.Items {
-		if !item.Manual || item.Outgoing || item.DraftFolder {
+		if (!item.Manual && !item.PriorityAdjusted) || item.Outgoing || item.DraftFolder {
 			continue
 		}
 		subject := subjectKey(item.Subject)
 		for _, term := range features(subject) {
-			id := fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s:%s:%s", term, item.Kind, item.Category)))
-			if distinct[id] == nil {
-				distinct[id] = map[string]bool{}
+			rule := Rule{Term: term, Kind: item.Kind, Category: item.Category, Status: "pending"}
+			if item.Manual {
+				record(rule, subject)
 			}
-			distinct[id][subject] = true
-			counts[id] = Rule{ID: id, Term: term, Kind: item.Kind, Category: item.Category, Status: "pending"}
+			if item.PriorityAdjusted && item.Kind == Task {
+				rule.Priority = item.Priority
+				record(rule, subject)
+			}
 		}
 	}
 	claimed := map[string]bool{}
 	pending := 0
-	for _, rule := range s.Rules {
-		claimed[string(rule.Kind)+":"+rule.Category] = true
+	for id, rule := range s.Rules {
+		if rule.Status == "pending" && rule.Priority != 0 {
+			count := len(distinct[id])
+			if count < 2 || len(priorities[[2]string{rule.Term, rule.Category}]) != 1 {
+				delete(s.Rules, id)
+				continue
+			}
+			rule.Count = count
+			s.Rules[id] = rule
+		}
+		claimed[rule.group()] = true
 		if rule.Status == "pending" {
 			pending++
 		}
@@ -326,7 +391,7 @@ func (s *State) Discover() {
 	var candidates []Rule
 	for id, rule := range counts {
 		rule.Count = len(distinct[id])
-		if rule.Count >= 2 {
+		if rule.Count >= 2 && (rule.Priority == 0 || len(priorities[[2]string{rule.Term, rule.Category}]) == 1) {
 			candidates = append(candidates, rule)
 		}
 	}
@@ -338,7 +403,7 @@ func (s *State) Discover() {
 		return a.Term < b.Term || (a.Term == b.Term && a.ID < b.ID)
 	})
 	for _, rule := range candidates {
-		group := string(rule.Kind) + ":" + rule.Category
+		group := rule.group()
 		if pending >= 20 {
 			break
 		}

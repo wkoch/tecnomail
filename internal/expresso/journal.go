@@ -188,12 +188,12 @@ func (w *Writer) finish(id string, ref triage.MailRef, note string) error {
 			op.Status, op.Target, op.Note = triage.MailDone, ref, ""
 			switch op.Action {
 			case triage.Quarantine:
-				item.RemoteLocation, item.Quarantined, item.Discarded, item.AutoMoved = ref, true, true, op.Automatic
+				item.RemoteLocation, item.Quarantined, item.AutoMoved = ref, true, op.Automatic
 				if op.Automatic && item.Kind == triage.Task && item.ResolvedAt.IsZero() {
 					item.ResolvedAt = op.Started
 				}
 			case triage.Restore:
-				item.RemoteLocation, item.Quarantined, item.Discarded, item.KeepInbox, item.AutoMoved = ref, false, false, true, false
+				item.RemoteLocation, item.Quarantined, item.KeepInbox, item.AutoMoved = ref, false, true, false
 			case triage.ExportDraft:
 				item.DraftOnExpresso = ref
 			}

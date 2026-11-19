@@ -92,10 +92,10 @@ func (f fixtureMail) Apply(_ context.Context, id, expected string, action triage
 			op.Status = triage.MailUncertain
 			op.Note = "Resultado simulado aguardando confirmação."
 		case "verify":
-			item.Quarantined, item.Discarded = true, true
+			item.Quarantined = true
 			item.RemoteLocation = triage.MailRef{Folder: "INBOX/Tecnomail-Quarentena", UID: 103, Validity: 12}
 		case triage.Restore:
-			item.Quarantined, item.Discarded, item.KeepInbox = false, false, true
+			item.Quarantined, item.KeepInbox = false, true
 			item.RemoteLocation = triage.MailRef{Folder: item.Folder, UID: 104, Validity: item.Validity}
 		case triage.ExportDraft:
 			item.DraftOnExpresso = triage.MailRef{Folder: "INBOX/Rascunhos", UID: 105, Validity: 13}

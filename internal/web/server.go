@@ -56,12 +56,7 @@ type Server struct {
 
 func New(store *vault.Store, work *worker.Worker, writer *expresso.Writer, host string, secure, demo bool) (*Server, error) {
 	pages, err := template.New("pages").Funcs(template.FuncMap{
-		"date": func(t time.Time) string {
-			if t.IsZero() {
-				return "—"
-			}
-			return t.Local().Format("02/01 às 15:04")
-		},
+		"date":     func(t time.Time) string { return formatDate(t.Local()) },
 		"kindName": kindName,
 		"priority": priorityName,
 		"monogram": monogram,
@@ -114,6 +109,7 @@ func (s *Server) handler(host string, fromLAN bool) http.Handler {
 	mux.HandleFunc("POST /setup", s.setup)
 	mux.HandleFunc("POST /logout", s.auth(s.logout))
 	mux.HandleFunc("GET /{$}", s.auth(s.dashboard))
+	mux.HandleFunc("POST /batch", s.auth(s.batch))
 	mux.HandleFunc("GET /operation", s.auth(s.operation))
 	mux.HandleFunc("GET /settings", s.auth(s.settings))
 	mux.HandleFunc("POST /settings", s.auth(s.saveSettings))

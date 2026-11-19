@@ -55,8 +55,7 @@
     <a href="/?view=junk" {{if eq .Page "junk"}}aria-current="page"{{end}}>{{template "icon" "trash"}}<span>Descarte sugerido</span>{{if .Counter.Junk}}<small>{{.Counter.Junk}}</small>{{end}}</a>
     <a href="/?view=history" {{if eq .Page "history"}}aria-current="page"{{end}}>{{template "icon" "history"}}<span>Histórico</span></a>
     <a href="/?view=drafts" {{if eq .Page "drafts"}}aria-current="page"{{end}}>{{template "icon" "draft"}}<span>Rascunhos</span>{{if .Counter.Drafts}}<small>{{.Counter.Drafts}}</small>{{end}}</a>
-    <a href="/?view=discarded" {{if eq .Page "discarded"}}aria-current="page"{{end}}>{{template "icon" "repeat"}}<span>Descartes locais</span></a>
-    <a href="/?view=quarantine" {{if eq .Page "quarantine"}}aria-current="page"{{end}}>{{template "icon" "shield"}}<span>Quarentena</span>{{if .Counter.Quarantined}}<small>{{.Counter.Quarantined}}</small>{{end}}</a>
+      <a href="/?view=quarantine" {{if eq .Page "quarantine"}}aria-current="page"{{end}}>{{template "icon" "shield"}}<span>Quarentena</span>{{if .Counter.Quarantined}}<small>{{.Counter.Quarantined}}</small>{{end}}</a>
     {{if .Counter.ToVerify}}<a href="/?view=verify" {{if eq .Page "verify"}}aria-current="page"{{end}}>{{template "icon" "bell"}}<span>Conferir no Expresso</span><small>{{.Counter.ToVerify}}</small></a>{{end}}
     <div class="nav-caption secondary-caption">ORGANIZAÇÃO</div>
     <a href="/?view=organize" {{if or (eq .Page "organize") (eq .Page "folder")}}aria-current="page"{{end}}>{{template "icon" "layers"}}<span>Pastas do Expresso</span></a>
@@ -168,7 +167,7 @@
           <div class="message-meta"><span class="sender">{{if .Sender}}{{.Sender}}{{else}}Remetente não informado{{end}}</span><span class="meta-dot"></span><span>{{.Category}}</span>{{if and (eq $.Page "drafts") .DraftOnExpresso.Valid}}<span class="thread-tag">No Expresso</span>{{end}}{{if .FollowUp}}<span class="thread-tag">{{template "icon" "repeat"}} Retorno</span>{{else if .Recurring}}<span class="thread-tag">{{template "icon" "repeat"}} Recorrência</span>{{end}}</div>
         </div></div></td>
         {{if eq $.Page "tasks"}}<td><span class="priority p-{{.Priority}}"><i></i>{{priority .Priority}}</span></td>{{else if eq $.Page "folder"}}<td>{{if .ResolvedAt.IsZero}}{{kindName .Kind}}{{else}}Atendida{{end}}</td>{{end}}
-        <td class="received">{{date .Received}}</td><td class="chevron-col">{{template "icon" "right"}}</td>
+        <td class="received">{{.ReceivedLabel}}</td><td class="chevron-col">{{template "icon" "right"}}</td>
       </tr>
     {{end}}</tbody>
   </table>
@@ -293,7 +292,7 @@
 {{template "shell" .}}
 {{template "top" .}}
 <div class="workspace detail-workspace">
-  <a href="{{if .Item.Quarantined}}/?view=quarantine{{else if .Item.Discarded}}/?view=discarded{{else if or .Superseded (not .Item.ResolvedAt.IsZero)}}/?view=history{{else if eq .Item.Kind "review"}}/?view=review{{else if eq .Item.Kind "junk"}}/?view=junk{{else if eq .Item.Kind "history"}}/?view=history{{else}}/{{end}}" class="back-link">{{template "icon" "left"}} Voltar à fila</a>
+  <a href="{{if .Item.Quarantined}}/?view=quarantine{{else if or .Superseded (not .Item.ResolvedAt.IsZero)}}/?view=history{{else if eq .Item.Kind "review"}}/?view=review{{else if eq .Item.Kind "junk"}}/?view=junk{{else if eq .Item.Kind "history"}}/?view=history{{else}}/{{end}}" class="back-link">{{template "icon" "left"}} Voltar à fila</a>
   <div class="page-title"><div><h1>{{if .Item.Subject}}{{.Item.Subject}}{{else}}(Sem assunto){{end}}</h1><p>{{.Item.Folder}} · {{date .Item.Received}}</p></div></div>
   {{if .Error}}<p class="alert alert-error" role="alert">{{.Error}}</p>{{end}}
   <div class="board with-aside">
@@ -305,7 +304,7 @@
       {{if .Item.BodyLimited}}<p class="alert">Prévia parcial ou corpo sem texto compatível. Consulte a mensagem completa no Expresso.</p>{{end}}
       </div>
     </section>
-    {{if and (not .Item.Discarded) (not .Item.Outgoing) (not .Item.DraftFolder)}}<section class="panel">
+    {{if and (not .Item.Outgoing) (not .Item.DraftFolder)}}<section class="panel">
       <header class="queue-top"><div><h2>Rascunho de resposta</h2><p>{{if .Item.DraftOnExpresso.Valid}}Cópia disponível no Expresso. Edições neste formulário alteram o texto local.{{else}}Salvo no Tecnomail para revisão.{{end}}</p></div>{{if .Item.DraftOnExpresso.Valid}}<span class="status running"><i></i>No Expresso</span>{{else if .Item.Draft}}<span class="status running"><i></i>Pendente</span>{{end}}</header>
       <form method="post" action="/item/{{.Item.ID}}" class="form-stack card-body">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -345,22 +344,19 @@
       {{if not .Item.ResolvedAt.IsZero}}<span class="status running"><i></i>Concluída em {{date .Item.ResolvedAt}}</span>{{end}}</div>
       {{if and (not .CanVerify) (not .Item.Quarantined)}}<form method="post" action="/item/{{.Item.ID}}" class="form-stack">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
-        {{if .Item.Discarded}}<button class="button primary" name="action" value="recover">{{template "icon" "repeat"}} Recuperar no painel</button>
-        {{else}}
         {{if and (eq .Item.Kind "task") (not .Superseded)}}
           {{if .Item.ResolvedAt.IsZero}}<button class="button primary" name="action" value="resolve">{{template "icon" "check"}} Marcar concluída</button>
           {{else}}<button class="button outline" name="action" value="reopen">{{template "icon" "repeat"}} Reabrir pendência</button>{{end}}
         {{end}}
-        <button class="button outline" name="action" value="discard">{{template "icon" "trash"}} Descartar no painel</button>
+        {{if not (and (eq .Item.Kind "history") (.Item.ResolvedAt.IsZero))}}<button class="button outline" name="action" value="archive" title="Tira da fila e mantém no Histórico. O e-mail continua no Expresso.">{{template "icon" "history"}} Arquivar no histórico</button>{{end}}
         {{if and .InboxZero .InInbox}}
           {{if .Item.KeepInbox}}<button class="button outline" name="action" value="resume_inbox">Permitir arquivamento automático</button>
           {{else}}<button class="button outline" name="action" value="keep_inbox">Manter na Caixa de entrada</button>{{end}}
         {{end}}
         {{if and (not .Item.ResolvedAt.IsZero) (not .Item.RetireDismissed)}}<button class="button outline" name="action" value="keep">{{template "icon" "history"}} Manter no histórico</button>{{end}}
-        {{end}}
       </form>{{end}}
     </section>
-    {{if and (not .CanVerify) (not .Item.Discarded) (not .Item.Outgoing) (not .Item.DraftFolder)}}<section class="panel disposition">
+    {{if and (not .CanVerify) (not .Item.Outgoing) (not .Item.DraftFolder)}}<section class="panel disposition">
       <div class="side-title"><h2>Corrigir triagem</h2></div>
       <form method="post" action="/item/{{.Item.ID}}" class="form-stack">
         <input type="hidden" name="csrf" value="{{.CSRF}}">

@@ -46,7 +46,7 @@ func (s Suggestion) Valid() bool {
 }
 
 func (i Item) AwaitingAI() bool {
-	return !i.Manual && !i.Learned && !i.Discarded && !i.Outgoing && !i.DraftFolder &&
+	return !i.Manual && !i.PriorityAdjusted && !i.Learned && !i.Outgoing && !i.DraftFolder &&
 		i.ResolvedAt.IsZero() && !i.FollowUp &&
 		(i.Kind == Review || (i.Kind == Task && i.Priority < 3)) &&
 		(i.Subject != "" || i.Body != "") && i.AnalyzedBy == ""
@@ -83,5 +83,5 @@ func (s *State) ApplyAI(id, model string, suggestion Suggestion) {
 		item.Kind, item.Category, item.Priority = suggestion.Kind, strings.TrimSpace(suggestion.Category), suggestion.Priority
 		item.Reason = "Classificação sugerida via OpenRouter."
 	}
-	s.Items[id] = item
+	s.Items[id] = applyLearnedPriority(item, s.Rules)
 }

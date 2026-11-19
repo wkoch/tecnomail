@@ -136,10 +136,10 @@ func TestAuthenticatedReviewFlowAndBoundaries(t *testing.T) {
 		!strings.Contains(html.Header().Get("Content-Security-Policy"), "connect-src 'self'") {
 		t.Fatal("detail page did not render or did not isolate the message")
 	}
-	if r := request("POST", detail, url.Values{"action": {"discard"}}, cookie, nil); r.Code != 403 {
+	if r := request("POST", detail, url.Values{"action": {"archive"}}, cookie, nil); r.Code != 403 {
 		t.Fatalf("mutation accepted without csrf token: %d", r.Code)
 	}
-	form := url.Values{"action": {"discard"}, "csrf": {sess.csrf}}
+	form := url.Values{"action": {"archive"}, "csrf": {sess.csrf}}
 	if r := request("POST", detail, form, cookie, map[string]string{"Origin": "https://elsewhere.test"}); r.Code != 403 {
 		t.Fatalf("mutation accepted cross-origin with csrf token: %d", r.Code)
 	}
@@ -149,7 +149,7 @@ func TestAuthenticatedReviewFlowAndBoundaries(t *testing.T) {
 			t.Fatalf("unknown action %s accepted: %d", action, r.Code)
 		}
 	}
-	for _, action := range []string{"discard", "recover", "draft_template", "resolve"} {
+	for _, action := range []string{"resolve", "draft_template", "archive"} {
 		form.Set("action", action)
 		if r := request("POST", detail, form, cookie, nil); r.Code != 303 {
 			t.Fatalf("action %s failed: %d %s", action, r.Code, r.Body.String())
@@ -157,10 +157,10 @@ func TestAuthenticatedReviewFlowAndBoundaries(t *testing.T) {
 	}
 	state, _ := store.Snapshot()
 	item := state.Items[message.Key()]
-	if item.Discarded || item.Draft == "" || item.ResolvedAt.IsZero() {
+	if item.Kind != triage.History || item.Draft == "" {
 		t.Fatalf("unexpected final item state: %+v", item)
 	}
-	for _, tab := range []string{"tasks", "review", "junk", "history", "drafts", "learning", "retire", "discarded"} {
+	for _, tab := range []string{"tasks", "review", "junk", "history", "drafts", "learning", "retire"} {
 		r := request("GET", "/?view="+tab, nil, cookie, nil)
 		if r.Code != 200 || !strings.Contains(r.Body.String(), "</main></div></body></html>") {
 			t.Fatalf("failed to render tab %s: %s", tab, r.Body.String())

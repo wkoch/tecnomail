@@ -132,14 +132,18 @@ test('classificação manual, conclusão e rascunho sem execução de HTML da me
     await expect(page.getByText('No Expresso', { exact: true }).first()).toBeVisible();
 });
 
-test('descarte local, conferência de quarentena, restauração e aprendizados', async ({ page, panel }) => {
+test('arquivamento, conferência de quarentena, restauração e aprendizados', async ({ page, panel }) => {
     await openConfigured(page, panel);
     await nav(page, 'Descarte sugerido').click();
     await page.getByRole('link', { name: 'Oferta não solicitada' }).click();
-    await page.getByRole('button', { name: 'Descartar no painel' }).click();
-    await nav(page, 'Descartes locais').click();
+    await page.getByRole('button', { name: 'Arquivar no histórico' }).click();
+    await nav(page, 'Histórico').click();
+    await expect(page.getByRole('link', { name: 'Oferta não solicitada' })).toBeVisible();
     await page.getByRole('link', { name: 'Oferta não solicitada' }).click();
-    await page.getByRole('button', { name: 'Recuperar no painel' }).click();
+    await page.getByLabel('Tipo').selectOption('junk');
+    await page.getByRole('button', { name: 'Salvar classificação' }).click();
+    await nav(page, 'Descarte sugerido').click();
+    await page.getByRole('link', { name: 'Oferta não solicitada' }).click();
     await page.getByRole('button', { name: 'Mover para quarentena' }).click();
     await nav(page, 'Conferir no Expresso').click();
     await page.getByRole('link', { name: 'Oferta não solicitada' }).click();

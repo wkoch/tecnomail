@@ -62,7 +62,9 @@ func withClient(ctx context.Context, conn net.Conn, cfg triage.Config, use func(
 	if client.WaitGreeting() != nil || client.State() != imap.ConnStateNotAuthenticated {
 		return errors.New("o servidor IMAP não aceitou a conexão")
 	}
-	if client.Login(cfg.Login, cfg.Secret).Wait() != nil {
+	// Expresso authenticates with the mailbox name before the domain.
+	username, _, _ := strings.Cut(cfg.Login, "@")
+	if client.Login(username, cfg.Secret).Wait() != nil {
 		return errors.New("o Expresso recusou o login IMAP")
 	}
 	caps, err := client.Capability().Wait()

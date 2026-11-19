@@ -102,7 +102,7 @@ func TestOperatorActionsAndOrganization(t *testing.T) {
 	request("POST", "/item/review", url.Values{"action": {"draft"}, "draft": {" rascunho local "}}, 303)
 	request("POST", "/item/review/expresso", form("export_draft"), 303)
 	request("POST", "/item/offer/expresso", form("quarantine"), 303)
-	request("POST", "/item/offer", form("discard"), 400)
+	request("POST", "/item/offer", form("archive"), 400)
 	request("POST", "/item/offer/expresso", form("verify"), 409)
 	got, err := store.Snapshot()
 	if err != nil {
@@ -159,5 +159,27 @@ func TestDashboardPaginationWithTies(t *testing.T) {
 		if w.Code != 200 || !strings.Contains(w.Body.String(), c.want) || strings.Contains(w.Body.String(), c.without) {
 			t.Errorf("bad page for boundary %q", c.anchor)
 		}
+	}
+}
+
+func TestReceivedLabelUsesLocalCalendarDays(t *testing.T) {
+	local := time.FixedZone("UTC-3", -3*60*60)
+	now := time.Date(2026, time.January, 1, 0, 5, 0, 0, local)
+	for _, tc := range []struct {
+		name     string
+		received time.Time
+		want     string
+	}{
+		{"today", time.Date(2026, time.January, 1, 3, 0, 0, 0, time.UTC), "Hoje"},
+		{"yesterday", time.Date(2026, time.January, 1, 2, 59, 0, 0, time.UTC), "Ontem"},
+		{"older than yesterday within 48 hours", time.Date(2025, time.December, 31, 2, 59, 0, 0, time.UTC), "30/12 às 23:59"},
+		{"future", now.AddDate(0, 0, 1), "02/01 às 00:05"},
+		{"missing", time.Time{}, "—"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := receivedLabel(tc.received, now); got != tc.want {
+				t.Errorf("receivedLabel(%v, %v) = %q, want %q", tc.received, now, got, tc.want)
+			}
+		})
 	}
 }

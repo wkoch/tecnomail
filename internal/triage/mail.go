@@ -54,10 +54,10 @@ func (i Item) Location() MailRef {
 
 func (i Item) CanMove(now time.Time) bool {
 	return !i.Quarantined && !i.Outgoing && !i.DraftFolder && i.Location().Valid() &&
-		i.MessageID != "" && (i.Kind == Junk || i.RetireAt(now) || i.Discarded)
+		i.MessageID != "" && (i.Kind == Junk || i.RetireAt(now))
 }
 
 func (i Item) CanExportDraft() bool {
-	return !i.Discarded && !i.Quarantined && !i.Outgoing && !i.DraftFolder && i.Draft != "" &&
+	return !i.Quarantined && !i.Outgoing && !i.DraftFolder && i.Draft != "" &&
 		!i.DraftOnExpresso.Valid() && i.Sender != ""
 }

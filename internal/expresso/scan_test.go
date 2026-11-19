@@ -38,7 +38,7 @@ func TestReadOnlyIMAPCommandsAndTrashFence(t *testing.T) {
 			}
 			tag, command, _ := strings.Cut(strings.TrimSpace(line), " ")
 			switch {
-			case strings.HasPrefix(command, "LOGIN "):
+			case command == `LOGIN "demo" "test"`:
 				fmt.Fprintf(server, "%s OK [CAPABILITY IMAP4rev1 SPECIAL-USE] login\r\n", tag)
 			case command == "CAPABILITY":
 				fmt.Fprintf(server, "* CAPABILITY IMAP4rev1 SPECIAL-USE\r\n%s OK capabilities\r\n", tag)
