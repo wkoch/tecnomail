@@ -69,6 +69,8 @@ type page struct {
 	HasMore                                                      bool
 	Offset                                                       int
 	Previous, Next                                               string
+	EditDraft, EditKind, EditCategory                            string
+	StartValue, EndValue                                         string
 }
 
 var tabs = map[string][2]string{
@@ -322,6 +324,7 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, sess sessi
 	}
 	p := basePage(state, sess, s.worker.Status(), s.demo)
 	p.Page, p.Title, p.Error = "settings", "Configurações", message
+	hours := state.Hours.Effective()
 	if s.lan != nil && isLocal(r) && !s.demo {
 		p.ShowNetwork = true
 		p.Network = s.lan.Info(state.Network)
@@ -330,6 +333,10 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, sess sessi
 		} else if len(p.Network.Choices) > 0 {
 			p.SuggestedIP = p.Network.Choices[0]
 		}
+	}
+	p.StartValue, p.EndValue = hours.StartTime(), hours.EndTime()
+	if r.Method == http.MethodPost && status >= 400 {
+		keepSubmitted(&p, r)
 	}
 	if r.URL.Query().Get("saved") == "1" {
 		p.Notice = "Configuração do Expresso salva."
@@ -343,9 +350,35 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, sess sessi
 	s.render(w, status, "settings", p)
 }
 
+func (s *Server) demoRefused(w http.ResponseWriter, r *http.Request) {
+	s.fail(w, r, problem{Status: http.StatusForbidden, Title: "Indisponível na demonstração",
+		Message: "A demonstração usa uma caixa fictícia e não grava configurações.", Back: "/settings", BackLabel: "Voltar às configurações"})
+}
+
+// keepSubmitted shows the rejected values again, so a validation error costs
+// the operator a correction instead of retyping the whole form.
+func keepSubmitted(p *page, r *http.Request) {
+	form := r.PostForm
+	switch r.URL.Path {
+	case "/settings":
+		p.Exclude = form.Get("exclude")
+		p.RemoteWrites, p.InboxZero = form.Get("remote_writes") == "on", form.Get("inbox_zero") == "on"
+		if p.Login == "" {
+			p.Login = strings.TrimSpace(form.Get("login"))
+		}
+	case "/settings/ai":
+		p.AI.Model, p.AI.Enabled = strings.TrimSpace(form.Get("model")), form.Get("enabled") == "on"
+		if limit, err := strconv.Atoi(form.Get("limit")); err == nil {
+			p.AI.Limit = limit
+		}
+	case "/settings/hours":
+		p.StartValue, p.EndValue = form.Get("start"), form.Get("end")
+	}
+}
+
 func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request, sess session) {
 	if s.demo {
-		http.Error(w, "A demonstração usa uma caixa fictícia.", http.StatusForbidden)
+		s.demoRefused(w, r)
 		return
 	}
 	username := strings.TrimSpace(r.PostForm.Get("login"))
@@ -410,7 +443,8 @@ func (s *Server) saveHours(w http.ResponseWriter, r *http.Request, sess session)
 
 func (s *Server) saveNetwork(w http.ResponseWriter, r *http.Request, sess session) {
 	if s.lan == nil || !isLocal(r) || s.demo {
-		http.Error(w, "Configure a rede no navegador da máquina que executa o Tecnomail.", http.StatusForbidden)
+		s.fail(w, r, problem{Status: http.StatusForbidden, Title: "Rede só pela estação",
+			Message: "Configure o acesso pela rede no navegador da máquina que executa o Tecnomail.", Back: "/settings", BackLabel: "Voltar às configurações"})
 		return
 	}
 	if err := s.lan.Apply(r.PostForm.Get("enabled") == "on", r.PostForm.Get("address")); err != nil {
@@ -422,7 +456,7 @@ func (s *Server) saveNetwork(w http.ResponseWriter, r *http.Request, sess sessio
 
 func (s *Server) downloadCertificate(w http.ResponseWriter, r *http.Request, _ session) {
 	if s.lan == nil || !isLocal(r) || s.demo {
-		http.NotFound(w, r)
+		s.notFound(w, r)
 		return
 	}
 	state, err := s.store.Snapshot()
@@ -431,7 +465,7 @@ func (s *Server) downloadCertificate(w http.ResponseWriter, r *http.Request, _ s
 		return
 	}
 	if len(state.Network.Certificate) == 0 {
-		http.NotFound(w, r)
+		s.notFound(w, r)
 		return
 	}
 	w.Header().Set("Content-Type", "application/pkix-cert")
@@ -441,7 +475,7 @@ func (s *Server) downloadCertificate(w http.ResponseWriter, r *http.Request, _ s
 
 func (s *Server) saveAI(w http.ResponseWriter, r *http.Request, sess session) {
 	if s.demo {
-		http.Error(w, "A demonstração usa uma caixa fictícia.", http.StatusForbidden)
+		s.demoRefused(w, r)
 		return
 	}
 	form := r.PostForm
@@ -499,7 +533,7 @@ func (s *Server) activate(w http.ResponseWriter, r *http.Request, _ session) {
 		return
 	}
 	if err := s.worker.Activate(); err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
+		s.fail(w, r, problem{Status: http.StatusConflict, Title: "Não foi possível ativar a análise", Message: err.Error()})
 		return
 	}
 	s.redirect(w, r, "/")
@@ -514,7 +548,17 @@ func (s *Server) itemPage(w http.ResponseWriter, r *http.Request, sess session) 
 	s.renderItem(w, r, sess, http.StatusOK, "")
 }
 
+// itemEdit carries rejected form input back into the detail page.
+type itemEdit struct {
+	Draft, Kind, Category string
+	Correcting            bool
+}
+
 func (s *Server) renderItem(w http.ResponseWriter, r *http.Request, sess session, status int, notice string) {
+	s.renderItemEdit(w, r, sess, status, notice, nil)
+}
+
+func (s *Server) renderItemEdit(w http.ResponseWriter, r *http.Request, sess session, status int, notice string, edit *itemEdit) {
 	state, err := s.store.Snapshot()
 	if err != nil {
 		s.internalError(w, r, err)
@@ -522,11 +566,19 @@ func (s *Server) renderItem(w http.ResponseWriter, r *http.Request, sess session
 	}
 	item, ok := state.Items[r.PathValue("id")]
 	if !ok {
-		http.NotFound(w, r)
+		s.notFound(w, r)
 		return
 	}
 	p := basePage(state, sess, s.worker.Status(), s.demo)
 	p.Page, p.Title, p.Item, p.Error = "detail", "Mensagem", item, notice
+	p.EditDraft, p.EditKind, p.EditCategory = item.Draft, string(item.Kind), item.Category
+	if edit != nil {
+		if edit.Correcting {
+			p.EditKind, p.EditCategory = edit.Kind, edit.Category
+		} else {
+			p.EditDraft = edit.Draft
+		}
+	}
 	p.Superseded = state.IsSuperseded(item)
 	p.InInbox = strings.EqualFold(item.Location().Folder, "INBOX")
 	p.Mail = state.MailOperations[item.LastRemote]
@@ -543,7 +595,8 @@ func (s *Server) renderItem(w http.ResponseWriter, r *http.Request, sess session
 
 func (s *Server) mailAction(w http.ResponseWriter, r *http.Request, sess session) {
 	if s.demo || s.mail == nil {
-		http.Error(w, "Operação indisponível.", http.StatusForbidden)
+		s.fail(w, r, problem{Status: http.StatusForbidden, Title: "Operação indisponível",
+			Message: "As operações no Expresso não estão disponíveis neste modo.", Back: "/item/" + r.PathValue("id"), BackLabel: "Voltar à mensagem"})
 		return
 	}
 	action := triage.MailAction(r.PostForm.Get("action"))
@@ -559,7 +612,7 @@ func (s *Server) mailAction(w http.ResponseWriter, r *http.Request, sess session
 	case err == nil:
 		s.redirect(w, r, "/item/"+id)
 	case errors.Is(err, expresso.ErrRemoteItem):
-		http.NotFound(w, r)
+		s.notFound(w, r)
 	case errors.Is(err, expresso.ErrRemoteConflict), errors.Is(err, expresso.ErrRemoteIneligible), errors.Is(err, expresso.ErrRemoteDisabled):
 		s.renderItem(w, r, sess, http.StatusConflict, err.Error())
 	default:
@@ -570,11 +623,21 @@ func (s *Server) mailAction(w http.ResponseWriter, r *http.Request, sess session
 var errUnknown = errors.New("registro não encontrado")
 var errAction = errors.New("ação inválida para este registro")
 
-func (s *Server) changeItem(w http.ResponseWriter, r *http.Request, _ session) {
+func (s *Server) changeItem(w http.ResponseWriter, r *http.Request, sess session) {
 	id, action := r.PathValue("id"), r.PostForm.Get("action")
 	priority, _ := strconv.Atoi(r.PostForm.Get("priority"))
 	change := itemChange{Action: action, Kind: triage.Kind(r.PostForm.Get("kind")), Priority: priority,
-		Category: strings.TrimSpace(r.PostForm.Get("category")), Draft: strings.TrimSpace(strings.ToValidUTF8(r.PostForm.Get("draft"), "�"))}
+		Category: strings.TrimSpace(r.PostForm.Get("category")), Draft: cleanDraft(r.PostForm.Get("draft"))}
+	// Rejected input keeps what the operator typed instead of discarding it.
+	switch {
+	case action == "draft" && utf8.RuneCountInString(change.Draft) > maxDraft:
+		s.renderItemEdit(w, r, sess, http.StatusBadRequest, "O rascunho passa de 6.000 caracteres. Reduza o texto e salve de novo; o que você digitou foi mantido.", &itemEdit{Draft: change.Draft, Kind: string(change.Kind), Category: change.Category})
+		return
+	case action == "correct" && (!change.Kind.Valid() || change.Category == "" || utf8.RuneCountInString(change.Category) > maxCategory ||
+		!utf8.ValidString(change.Category) || strings.IndexFunc(change.Category, unicode.IsControl) >= 0):
+		s.renderItemEdit(w, r, sess, http.StatusBadRequest, "Escolha um tipo e informe uma categoria de até 80 caracteres, sem quebras de linha.", &itemEdit{Draft: change.Draft, Kind: string(change.Kind), Category: change.Category, Correcting: true})
+		return
+	}
 	err := s.store.Update(func(state *triage.State) error {
 		item, ok := state.Items[id]
 		if !ok {
@@ -593,6 +656,20 @@ func (s *Server) changeItem(w http.ResponseWriter, r *http.Request, _ session) {
 		return
 	}
 	s.redirect(w, r, "/item/"+id)
+}
+
+// The forms count characters (maxlength), so the server must too: accented
+// Portuguese text is longer in bytes than in characters.
+const (
+	maxDraft    = 6000
+	maxCategory = 80
+)
+
+// cleanDraft trims the text and stores line breaks as LF, which is what the
+// textarea counts against its maxlength before the browser submits CRLF.
+func cleanDraft(text string) string {
+	text = strings.ReplaceAll(strings.ToValidUTF8(text, "�"), "\r\n", "\n")
+	return strings.TrimSpace(strings.ReplaceAll(text, "\r", "\n"))
 }
 
 type itemChange struct {
@@ -619,9 +696,9 @@ func (c itemChange) allowed(state triage.State, item triage.Item) bool {
 	case "draft_template":
 		return !item.Outgoing && !item.DraftFolder && item.Draft == ""
 	case "draft":
-		return !item.Outgoing && !item.DraftFolder && len(c.Draft) <= 6000
+		return !item.Outgoing && !item.DraftFolder && utf8.RuneCountInString(c.Draft) <= maxDraft
 	case "correct":
-		return !item.Outgoing && !item.DraftFolder && c.Kind.Valid() && c.Category != "" && len(c.Category) <= 80 &&
+		return !item.Outgoing && !item.DraftFolder && c.Kind.Valid() && c.Category != "" && utf8.RuneCountInString(c.Category) <= maxCategory &&
 			utf8.ValidString(c.Category) && strings.IndexFunc(c.Category, unicode.IsControl) < 0
 	case "priority":
 		return item.Kind == triage.Task && !item.Outgoing && !item.DraftFolder && c.Priority >= 1 && c.Priority <= 3
@@ -686,9 +763,16 @@ func (s *Server) learning(w http.ResponseWriter, r *http.Request, _ session) {
 func (s *Server) actionError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, errUnknown):
-		http.NotFound(w, r)
+		s.notFound(w, r)
 	case errors.Is(err, errAction):
-		http.Error(w, "Ação inválida. Atualize o painel e tente novamente.", http.StatusBadRequest)
+		p := problem{Status: http.StatusBadRequest, Title: "A mensagem mudou",
+			Message: "Esta ação não vale mais para o estado atual do registro, talvez porque outra aba ou o ciclo de análise o alterou. Nada foi salvo. Abra o registro de novo e confira."}
+		if id := r.PathValue("id"); id != "" && strings.HasPrefix(r.URL.Path, "/item/") {
+			p.Back, p.BackLabel = "/item/"+id, "Abrir a mensagem atualizada"
+		} else if strings.HasPrefix(r.URL.Path, "/learning/") {
+			p.Back, p.BackLabel = "/?view=learning", "Voltar aos aprendizados"
+		}
+		s.fail(w, r, p)
 	default:
 		s.internalError(w, r, err)
 	}
@@ -754,14 +838,24 @@ func priorityName(priority int) string {
 }
 
 func monogram(sender string) string {
-	parts := strings.FieldsFunc(sender, func(r rune) bool { return r == '.' || r == '@' || r == '-' || r == '_' })
-	if len(parts) == 0 {
+	var letters []rune
+	for _, part := range strings.FieldsFunc(sender, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		first, _ := utf8.DecodeRuneInString(part)
+		letters = append(letters, unicode.ToUpper(first))
+		if len(letters) == 2 {
+			break
+		}
+	}
+	if len(letters) == 0 {
 		return "?"
 	}
-	first, _ := utf8.DecodeRuneInString(parts[0])
-	if len(parts) == 1 {
-		return strings.ToUpper(string(first))
+	return string(letters)
+}
+
+// plural picks the Portuguese form: only exactly one is singular.
+func plural(n int, one, other string) string {
+	if n == 1 {
+		return one
 	}
-	second, _ := utf8.DecodeRuneInString(parts[1])
-	return strings.ToUpper(string([]rune{first, second}))
+	return other
 }

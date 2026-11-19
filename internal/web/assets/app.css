@@ -198,7 +198,7 @@ textarea { resize: vertical; line-height: 1.45; }
 .disposition-meta > p { color: var(--muted-foreground); margin-bottom: 6px; }
 .disposition > .side-title + form { margin-top: 12px; }
 .access-page { display: grid; min-height: 100vh; place-items: center; background: #eaf1fb; padding: 24px; }
-.access-card { width: 440px; background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 28px; box-shadow: 0 12px 39px #142b4714; }
+.access-card { width: min(440px, 100%); background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 28px; box-shadow: 0 12px 39px #142b4714; }
 .access-card .brand { padding: 0; }
 .access-card .brand strong { color: var(--foreground); }
 .access-card .brand small { color: var(--muted-foreground); }
@@ -220,3 +220,39 @@ textarea { resize: vertical; line-height: 1.45; }
 
 .hours-fields { display: flex; flex-wrap: wrap; gap: 12px; }
 .hours-fields label { width: 9rem; }
+
+/* Resilience: long text, failure states, narrow windows and browser zoom. */
+h2, h3 { overflow-wrap: anywhere; }
+.queue-top > div, .page-title > div { min-width: 0; }
+.page-title { flex-wrap: wrap; }
+.breadcrumbs { min-width: 0; flex: 1 1 auto; }
+.breadcrumbs strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.top-detail { flex: none; white-space: nowrap; }
+.operation-hint { margin-top: 2px; }
+.alert[tabindex="-1"]:focus { outline: 3px solid var(--ring); outline-offset: 2px; }
+.problem-actions { justify-content: flex-start; margin-top: 4px; }
+.toast { position: fixed; z-index: 10; inset-inline: 16px; bottom: 16px; margin-inline: auto; width: fit-content; max-width: min(620px, calc(100vw - 32px)); display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding: 12px 14px; border: 1px solid #e9c5ca; border-radius: var(--radius); background: var(--red-bg); color: var(--red); box-shadow: 0 8px 28px #142b4726; }
+.toast[hidden] { display: none; }
+.toast p { flex: 1 1 240px; font-size: 14px; font-weight: 600; }
+form[aria-busy="true"] { cursor: progress; }
+@media (max-width: 1100px) {
+  .app-frame { grid-template-columns: minmax(0, 1fr); }
+  .sidebar { position: static; height: auto; padding: 14px 16px; overflow: visible; }
+  .sidebar nav { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 4px 6px; }
+  .nav-caption { display: none; }
+  .sidebar nav a { margin-bottom: 0; }
+  .sidebar-footer { margin-top: 12px; padding-top: 12px; }
+  .topbar { padding: 0 16px; }
+  .workspace { padding: 20px 16px; }
+  .board.with-aside { grid-template-columns: minmax(0, 1fr); }
+  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .operation { flex-wrap: wrap; }
+}
+@media (max-width: 640px) {
+  h1 { font-size: 27px; }
+  .stat-grid { grid-template-columns: minmax(0, 1fr); }
+  .chevron-col { display: none; }
+  th:first-child, td:first-child { padding-left: 12px; }
+  .access-card { width: 100%; padding: 22px; }
+  .hours-fields label { width: 100%; }
+}

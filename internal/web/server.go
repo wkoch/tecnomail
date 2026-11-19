@@ -60,6 +60,7 @@ func New(store *vault.Store, work *worker.Worker, writer *expresso.Writer, host 
 		"kindName": kindName,
 		"priority": priorityName,
 		"monogram": monogram,
+		"plural":   plural,
 	}).ParseFS(files, "pages.html", "icons.html")
 	if err != nil {
 		return nil, err
@@ -123,6 +124,7 @@ func (s *Server) handler(host string, fromLAN bool) http.Handler {
 	mux.HandleFunc("POST /item/{id}", s.auth(s.changeItem))
 	mux.HandleFunc("POST /item/{id}/expresso", s.auth(s.mailAction))
 	mux.HandleFunc("POST /learning/{id}", s.auth(s.learning))
+	mux.HandleFunc("/", s.auth(func(w http.ResponseWriter, r *http.Request, _ session) { s.notFound(w, r) }))
 	protected := http.NewCrossOriginProtection().Handler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -145,9 +147,14 @@ func (s *Server) handler(host string, fromLAN bool) http.Handler {
 			return
 		}
 		if r.Method == http.MethodPost {
-			r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
+			// A 6.000-character draft of accented or emoji text is up to ~72 KB once URL-encoded.
+			r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
 			if err := r.ParseForm(); err != nil {
-				http.Error(w, "Formulário inválido.", http.StatusBadRequest)
+				p := problem{Status: http.StatusBadRequest, Title: "Formulário inválido", Message: "Não foi possível ler os dados enviados. Abra a página de novo e repita a ação."}
+				if tooBig := new(http.MaxBytesError); errors.As(err, &tooBig) {
+					p.Status, p.Message = http.StatusRequestEntityTooLarge, "O formulário enviado é maior que o permitido. Reduza o texto e tente de novo."
+				}
+				s.fail(w, r, p)
 				return
 			}
 		}
@@ -353,7 +360,36 @@ func (s *Server) internalError(w http.ResponseWriter, r *http.Request, err error
 		s.redirect(w, r, "/login")
 		return
 	}
-	http.Error(w, "Não foi possível carregar os dados do painel.", http.StatusServiceUnavailable)
+	retry := ""
+	if r.Method == http.MethodGet {
+		retry = r.URL.RequestURI()
+	}
+	s.fail(w, r, problem{Status: http.StatusServiceUnavailable, Title: "Dados indisponíveis",
+		Message: "Não foi possível carregar os dados do painel. Nada foi alterado. Tente novamente em instantes.", Retry: retry})
+}
+
+// problem describes a failure page that always leaves the operator a way forward.
+type problem struct {
+	Status         int
+	Title, Message string
+	// Retry reloads the same address; Back names a better place to continue from.
+	Retry, Back, BackLabel string
+}
+
+func (s *Server) fail(w http.ResponseWriter, r *http.Request, p problem) {
+	if p.Back == "" {
+		p.Back, p.BackLabel = "/", "Voltar às pendências"
+	}
+	if p.BackLabel == "" {
+		p.BackLabel = "Voltar"
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	s.render(w, p.Status, "problem", p)
+}
+
+func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
+	s.fail(w, r, problem{Status: http.StatusNotFound, Title: "Página não encontrada",
+		Message: "O endereço não existe ou o registro foi removido. Use o menu para continuar."})
 }
 
 func token() string {

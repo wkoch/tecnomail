@@ -2,10 +2,12 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
-  <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"historyCacheSize":0,"historyRestoreAsHxRequest":false,"selfRequestsOnly":true}'>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"historyCacheSize":0,"historyRestoreAsHxRequest":false,"selfRequestsOnly":true,"timeout":20000}'>
   <title>{{if .}}{{.}} · {{end}}Tecnomail</title>
   <link rel="stylesheet" href="/assets/app.css">
   <script src="/assets/htmx.min.js" defer></script>
+  <script src="/assets/resilience.js" defer></script>
 </head>
 {{end}}
 
@@ -25,8 +27,8 @@
   </div>
   {{if .Error}}<p class="alert alert-error" role="alert">{{.Error}}</p>{{end}}
   <form method="post" action="{{if .Setup}}/setup{{else}}/login{{end}}" class="form-stack">
-    {{if .Setup}}<label>Código do terminal<input required name="code" autocomplete="off" spellcheck="false"></label>{{end}}
-    <label>Senha de acesso<input required {{if .Setup}}minlength="12" autocomplete="new-password"{{else}}autocomplete="current-password"{{end}} maxlength="128" type="password" name="password"></label>
+    {{if .Setup}}<label>Código do terminal<input required autofocus name="code" autocomplete="off" spellcheck="false"></label>{{end}}
+    <label>Senha de acesso<input required {{if not .Setup}}autofocus {{end}}{{if .Setup}}minlength="12" autocomplete="new-password"{{else}}autocomplete="current-password"{{end}} maxlength="128" type="password" name="password"></label>
     {{if .Setup}}<label>Repita a senha<input required minlength="12" maxlength="128" type="password" name="confirm" autocomplete="new-password"></label>{{end}}
     <button class="button primary">{{if .Setup}}Criar cofre{{else}}Entrar{{end}}{{template "icon" "arrow"}}</button>
   </form>
@@ -35,10 +37,31 @@
 </body></html>
 {{end}}
 
+{{define "problem"}}
+{{template "head" .Title}}
+<body class="access-page" hx-history="false">
+{{template "icons" .}}
+<main class="access-card">
+  {{template "brand"}}
+  <div class="access-copy"><h1>{{.Title}}</h1><p>{{.Message}}</p></div>
+  <div class="actions problem-actions">
+    {{if .Retry}}<a class="button outline" href="{{.Retry}}">{{template "icon" "refresh"}} Tentar novamente</a>{{end}}
+    <a class="button primary" href="{{.Back}}">{{.BackLabel}}{{template "icon" "arrow"}}</a>
+  </div>
+  <footer>Código {{.Status}}</footer>
+</main>
+</body></html>
+{{end}}
+
 {{define "shell"}}
 <body hx-history="false">
 {{template "icons" .}}
 <a class="skip" href="#content">Ir para o conteúdo</a>
+<div id="connection-alert" class="toast" role="alert" hidden>
+  <p></p>
+  <button type="button" class="button outline" data-reload>Recarregar</button>
+  <button type="button" class="button outline" data-dismiss>Fechar</button>
+</div>
 <div class="app-frame">
 {{template "sidebar" .}}
 <main id="content">
@@ -74,7 +97,7 @@
 
 {{define "top"}}
 <header class="topbar">
-  <div class="breadcrumbs"><span>Tecnomail</span>{{template "icon" "right"}}<strong>{{.Title}}</strong></div>
+  <div class="breadcrumbs"><span>Tecnomail</span>{{template "icon" "right"}}<strong title="{{.Title}}">{{.Title}}</strong></div>
   <div class="top-detail">{{if .Demo}}<span class="demo-tag">Demonstração</span>{{end}}{{template "icon" "calendar"}}{{.Date}}</div>
 </header>
 {{end}}
@@ -119,7 +142,7 @@
       </section>
       <section class="panel learning-callout">
         <div class="side-title"><h2>Aprendizados</h2><span class="small-icon violet">{{template "icon" "spark"}}</span></div>
-        {{if .Counter.Learning}}<p>{{.Counter.Learning}} sugestão(ões) aguardando sua aprovação.</p>{{else}}<p>As sugestões aparecem quando suas correções revelam um padrão.</p>{{end}}
+        {{if .Counter.Learning}}<p>{{.Counter.Learning}} {{plural .Counter.Learning "sugestão aguarda" "sugestões aguardam"}} sua aprovação.</p>{{else}}<p>As sugestões aparecem quando suas correções revelam um padrão.</p>{{end}}
         <a href="/?view=learning">Revisar aprendizados {{template "icon" "arrow"}}</a>
       </section>
     </aside>
@@ -138,11 +161,12 @@
     {{if .Operation.Running}}<span class="status running"><i></i>Em execução</span>
     {{else if .Operation.Active}}{{if .Operation.InHours}}<span class="status running"><i></i>Ativa hoje</span>{{else}}<span class="status"><i></i>Agendada para hoje</span>{{end}}
     {{else}}<span class="status"><i></i>Inativa</span>{{end}}</div>
-    <p>{{if .Operation.Message}}{{.Operation.Message}}{{else if not .Configured}}Configure a conta do Expresso para começar.{{else if not .LastSync.IsZero}}Última leitura em {{date .LastSync}} · De segunda a sexta, das {{.Hours.StartTime}} às {{.Hours.EndTime}}{{else}}Aguardando a primeira leitura · De segunda a sexta, das {{.Hours.StartTime}} às {{.Hours.EndTime}}{{end}}</p>
+    <p{{if .Operation.Message}} role="status"{{end}}>{{if .Operation.Message}}{{.Operation.Message}}{{else if not .Configured}}Configure a conta do Expresso para começar.{{else if not .LastSync.IsZero}}Última leitura em {{date .LastSync}} · De segunda a sexta, das {{.Hours.StartTime}} às {{.Hours.EndTime}}{{else}}Aguardando a primeira leitura · De segunda a sexta, das {{.Hours.StartTime}} às {{.Hours.EndTime}}{{end}}</p>
+    {{if and .Configured (not .Operation.Active) (not .CanActivate)}}<p id="activate-hint" class="operation-hint">A ativação está disponível de segunda a sexta, antes das {{.Hours.EndTime}}.</p>{{end}}
   </div>
   {{if not .Configured}}<a class="button primary" href="/settings">Configurar conexão {{template "icon" "arrow"}}</a>
   {{else if .Operation.Active}}<form method="post" action="/pause"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="button outline">{{template "icon" "pause"}} Pausar análise</button></form>
-  {{else}}<form method="post" action="/activate"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="button primary" {{if not .CanActivate}}disabled title="Disponível de segunda a sexta antes das {{.Hours.EndTime}}"{{end}}>{{template "icon" "play"}} Ativar hoje</button></form>{{end}}
+  {{else}}<form method="post" action="/activate"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="button primary" {{if not .CanActivate}}disabled aria-describedby="activate-hint"{{end}}>{{template "icon" "play"}} Ativar hoje</button></form>{{end}}
 </section>
 {{end}}
 
@@ -163,8 +187,8 @@
     <tbody>{{range .Items}}
       <tr>
         <td><div class="message-cell"><span class="avatar">{{monogram .Sender}}</span><div class="message-label">
-          <a class="message-subject" href="/item/{{.ID}}">{{if .Subject}}{{.Subject}}{{else}}(Sem assunto){{end}}</a>
-          <div class="message-meta"><span class="sender">{{if .Sender}}{{.Sender}}{{else}}Remetente não informado{{end}}</span><span class="meta-dot"></span><span>{{.Category}}</span>{{if and (eq $.Page "drafts") .DraftOnExpresso.Valid}}<span class="thread-tag">No Expresso</span>{{end}}{{if .FollowUp}}<span class="thread-tag">{{template "icon" "repeat"}} Retorno</span>{{else if .Recurring}}<span class="thread-tag">{{template "icon" "repeat"}} Recorrência</span>{{end}}</div>
+          <a class="message-subject" dir="auto" href="/item/{{.ID}}">{{if .Subject}}{{.Subject}}{{else}}(Sem assunto){{end}}</a>
+          <div class="message-meta"><span class="sender" dir="auto">{{if .Sender}}{{.Sender}}{{else}}Remetente não informado{{end}}</span><span class="meta-dot"></span><span>{{.Category}}</span>{{if and (eq $.Page "drafts") .DraftOnExpresso.Valid}}<span class="thread-tag">No Expresso</span>{{end}}{{if .FollowUp}}<span class="thread-tag">{{template "icon" "repeat"}} Retorno</span>{{else if .Recurring}}<span class="thread-tag">{{template "icon" "repeat"}} Recorrência</span>{{end}}</div>
         </div></div></td>
         {{if eq $.Page "tasks"}}<td><span class="priority p-{{.Priority}}"><i></i>{{priority .Priority}}</span></td>{{else if eq $.Page "folder"}}<td>{{if .ResolvedAt.IsZero}}{{kindName .Kind}}{{else}}Atendida{{end}}</td>{{end}}
         <td class="received">{{.ReceivedLabel}}</td><td class="chevron-col">{{template "icon" "right"}}</td>
@@ -191,7 +215,7 @@
   {{range .Rules}}<article class="rule">
     <span class="tile-icon violet">{{template "icon" "spark"}}</span>
     <div class="rule-text"><h3>Assuntos com a palavra “{{.Term}}”</h3>
-    <p>Sugerir {{kindName .Kind}} · {{.Category}} · {{.Count}} assuntos corrigidos</p></div>
+    <p>Sugerir {{kindName .Kind}} · {{.Category}} · {{.Count}} {{plural .Count "assunto corrigido" "assuntos corrigidos"}}</p></div>
     {{if eq .Status "pending"}}<form method="post" action="/learning/{{.ID}}" class="actions">
       <input type="hidden" name="csrf" value="{{$.CSRF}}">
       <button class="button outline" name="decision" value="rejected">Descartar sugestão</button>
@@ -208,8 +232,8 @@
 {{template "top" .}}
 <div class="workspace narrow">
   <div class="page-title"><div><h1>Configurações</h1><p>Conexão com a caixa institucional no Expresso.</p></div></div>
-  {{if .Notice}}<p class="alert alert-ok" role="status">{{.Notice}}</p>{{end}}
-  {{if .Error}}<p class="alert alert-error" role="alert">{{.Error}}</p>{{end}}
+  {{if .Notice}}<p class="alert alert-ok" role="status" tabindex="-1" data-focus-on-load>{{.Notice}}</p>{{end}}
+  {{if .Error}}<p class="alert alert-error" role="alert" tabindex="-1" data-focus-on-load>{{.Error}}</p>{{end}}
   <section class="panel config-panel">
     <div class="queue-top"><div><h2>Conta do Expresso</h2><p>Servidor IMAP expresso.pr.gov.br:993 · TLS</p></div><span class="tile-icon blue">{{template "icon" "inbox"}}</span></div>
     <form method="post" action="/settings" class="form-stack card-body">
@@ -275,8 +299,8 @@
     <form id="analysis-hours" method="post" action="/settings/hours" class="form-stack card-body">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
       <div class="hours-fields">
-        <label>Início<input type="time" name="start" value="{{.Hours.StartTime}}" min="00:00" max="23:59" step="60" required></label>
-        <label>Fim<input type="time" name="end" value="{{.Hours.EndTime}}" min="00:00" max="23:59" step="60" required></label>
+        <label>Início<input type="time" name="start" value="{{.StartValue}}" min="00:00" max="23:59" step="60" required></label>
+        <label>Fim<input type="time" name="end" value="{{.EndValue}}" min="00:00" max="23:59" step="60" required></label>
       </div>
       <p class="muted setting-help">Clique em Ativar hoje a cada dia de trabalho. A análise para no horário de fim.</p>
       <div class="actions"><button class="button primary">Salvar horário</button></div>
@@ -293,14 +317,14 @@
 {{template "top" .}}
 <div class="workspace detail-workspace">
   <a href="{{if .Item.Quarantined}}/?view=quarantine{{else if or .Superseded (not .Item.ResolvedAt.IsZero)}}/?view=history{{else if eq .Item.Kind "review"}}/?view=review{{else if eq .Item.Kind "junk"}}/?view=junk{{else if eq .Item.Kind "history"}}/?view=history{{else}}/{{end}}" class="back-link">{{template "icon" "left"}} Voltar à fila</a>
-  <div class="page-title"><div><h1>{{if .Item.Subject}}{{.Item.Subject}}{{else}}(Sem assunto){{end}}</h1><p>{{.Item.Folder}} · {{date .Item.Received}}</p></div></div>
-  {{if .Error}}<p class="alert alert-error" role="alert">{{.Error}}</p>{{end}}
+  <div class="page-title"><div><h1 dir="auto">{{if .Item.Subject}}{{.Item.Subject}}{{else}}(Sem assunto){{end}}</h1><p>{{.Item.Folder}} · {{date .Item.Received}}</p></div></div>
+  {{if .Error}}<p class="alert alert-error" role="alert" tabindex="-1" data-focus-on-load>{{.Error}}</p>{{end}}
   <div class="board with-aside">
   <div class="detail-content">
     <section class="panel">
       <header class="queue-top"><div class="message-cell"><span class="avatar">{{monogram .Item.Sender}}</span><div><h2>Mensagem original</h2><p>{{if .Item.Sender}}{{.Item.Sender}}{{else}}Remetente não informado{{end}}</p></div></div></header>
       <div class="card-body">
-      {{if .Item.Body}}<div class="mail-body" hx-disable>{{.Item.Body}}</div>{{else}}<p class="muted">Corpo textual indisponível na prévia.</p>{{end}}
+      {{if .Item.Body}}<div class="mail-body" dir="auto" role="region" aria-label="Texto da mensagem" tabindex="0" hx-disable>{{.Item.Body}}</div>{{else}}<p class="muted">Corpo textual indisponível na prévia.</p>{{end}}
       {{if .Item.BodyLimited}}<p class="alert">Prévia parcial ou corpo sem texto compatível. Consulte a mensagem completa no Expresso.</p>{{end}}
       </div>
     </section>
@@ -309,7 +333,7 @@
       <form method="post" action="/item/{{.Item.ID}}" class="form-stack card-body">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         <label for="draft" class="sr-only">Texto do rascunho</label>
-        <textarea id="draft" name="draft" rows="5" maxlength="6000" placeholder="Escreva a resposta para revisar depois." {{if .CanVerify}}readonly{{end}}>{{.Item.Draft}}</textarea>
+        <textarea id="draft" name="draft" rows="5" maxlength="6000" dir="auto" placeholder="Escreva a resposta para revisar depois." {{if .CanVerify}}readonly{{end}}>{{.EditDraft}}</textarea>
         {{if not .CanVerify}}<div class="actions">{{if not .Item.Draft}}<button class="button outline" name="action" value="draft_template">Usar modelo de resposta</button>{{end}}<button class="button outline" name="action" value="draft">{{template "icon" "draft"}} Salvar rascunho</button></div>{{end}}
       </form>
       {{if .CanExportDraft}}<form method="post" action="/item/{{.Item.ID}}/expresso" class="card-body actions">
@@ -360,8 +384,8 @@
       <div class="side-title"><h2>Corrigir triagem</h2></div>
       <form method="post" action="/item/{{.Item.ID}}" class="form-stack">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
-        <label>Tipo<select name="kind"><option value="task" {{if eq .Item.Kind "task"}}selected{{end}}>Pendência</option><option value="history" {{if eq .Item.Kind "history"}}selected{{end}}>Histórico</option><option value="junk" {{if eq .Item.Kind "junk"}}selected{{end}}>Descarte sugerido</option><option value="review" {{if eq .Item.Kind "review"}}selected{{end}}>Triagem manual</option></select></label>
-        <label>Categoria<input required maxlength="80" name="category" value="{{.Item.Category}}"></label>
+        <label>Tipo<select name="kind"><option value="task" {{if eq .EditKind "task"}}selected{{end}}>Pendência</option><option value="history" {{if eq .EditKind "history"}}selected{{end}}>Histórico</option><option value="junk" {{if eq .EditKind "junk"}}selected{{end}}>Descarte sugerido</option><option value="review" {{if eq .EditKind "review"}}selected{{end}}>Triagem manual</option></select></label>
+        <label>Categoria<input required maxlength="80" name="category" dir="auto" value="{{.EditCategory}}"></label>
         <button class="button outline" name="action" value="correct">Salvar classificação</button>
       </form>
     </section>{{end}}
@@ -382,7 +406,7 @@
   <table class="folder-table">
     <thead><tr><th scope="col">Pasta</th><th scope="col">Pendências</th><th scope="col">Triagem</th><th scope="col">Histórico</th><th scope="col">Descarte sugerido</th><th scope="col">Total no painel</th></tr></thead>
     <tbody>{{range .Folders}}<tr>
-      <td><a class="message-subject" href="/?view=folder&amp;folder={{.Name | urlquery}}">{{.Name}}</a></td>
+      <td><a class="message-subject" dir="auto" href="/?view=folder&amp;folder={{.Name | urlquery}}">{{.Name}}</a></td>
       <td>{{.Pending}}</td><td>{{.Review}}</td><td>{{.History}}</td><td>{{.Junk}}</td><td>{{.Total}}</td>
     </tr>{{end}}</tbody>
   </table>

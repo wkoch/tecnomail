@@ -1,4 +1,4 @@
-# Tecnomail 0.3.4
+# Tecnomail 0.3.5
 
 Painel interno do GTEC para operar a caixa `tecnologia@appa.pr.gov.br`. O programa roda no terminal e serve a interface voltada para computadores desktop pela rede interna. O executável Go incorpora templates, HTMX, componentes com o tema shadcn/ui adaptado para HTML renderizado no servidor, fontes e o driver SQLite. O computador precisa manter o processo aberto. JavaScript, estilos e fontes são servidos pelo próprio aplicativo.
 
