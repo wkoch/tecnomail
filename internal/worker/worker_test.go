@@ -135,6 +135,73 @@ func TestQuotaAndAIClassificationOnlyDuringActiveDay(t *testing.T) {
 	}
 }
 
+func TestOperatorAssistRespectsQuotaAndLeavesCorrections(t *testing.T) {
+	initial := triage.NewState()
+	initial.AI = triage.AIConfig{Enabled: true, Key: "sk-or-synthetic-test-key-1234567890", DailyLimit: 2}
+	initial.Ingest([]triage.Message{
+		{UID: 1, Subject: "Conferir cadastro externo", Body: "Texto da mensagem."},
+		{UID: 2, Subject: "Outro cadastro externo", Body: "Texto da mensagem."},
+		{UID: 3, Subject: "Terceiro cadastro externo", Body: "Texto da mensagem."},
+		{UID: 4, Subject: "Quarto cadastro externo", Body: "Texto da mensagem."},
+	})
+	ids := []string{}
+	for _, message := range []triage.Message{
+		{UID: 1, Subject: "Conferir cadastro externo", Body: "Texto da mensagem."},
+		{UID: 2, Subject: "Outro cadastro externo", Body: "Texto da mensagem."},
+		{UID: 3, Subject: "Terceiro cadastro externo", Body: "Texto da mensagem."},
+		{UID: 4, Subject: "Quarto cadastro externo", Body: "Texto da mensagem."},
+	} {
+		ids = append(ids, message.Key())
+	}
+	store, err := vault.Demo(initial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
+	calls := 0
+	classifier := classifyFunc(func(_ context.Context, _ triage.AIConfig, _, _ string) (triage.Suggestion, error) {
+		calls++
+		return triage.Suggestion{Kind: triage.Task, Category: "Cadastro", Priority: 1}, nil
+	})
+	w := NewWithClock(store, nil, classifier, func() time.Time { return now })
+	if got := w.AssistOne(context.Background(), ids[0]); !got.Valid() {
+		t.Fatalf("single assist failed: %+v", got)
+	}
+	if err := store.Update(func(state *triage.State) error {
+		state.Correct(ids[1], triage.Task, "Cadastro")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The batch sees one corrected review (no longer assistable) and three
+	// untouched reviews, but the quota only has room for one more.
+	summary := w.AssistReview(context.Background())
+	if summary.Err != nil || summary.Updated != 1 || !summary.QuotaReached {
+		t.Fatalf("unexpected batch summary: %+v", summary)
+	}
+	state, err := store.Snapshot()
+	if err != nil || calls != 2 || state.AIUsage[today(now)] != 2 {
+		t.Fatalf("quota not persisted: calls=%d, error=%v", calls, err)
+	}
+	first, corrected := state.Items[ids[0]], state.Items[ids[1]]
+	if first.Kind != triage.Task || first.AnalyzedBy == "" {
+		t.Fatalf("single assist not stored: %+v", first)
+	}
+	if !corrected.Manual || corrected.AnalyzedBy != "" {
+		t.Fatalf("correction was overwritten by assist: %+v", corrected)
+	}
+	classified := 0
+	for _, id := range []string{ids[2], ids[3]} {
+		if item := state.Items[id]; item.Kind == triage.Task {
+			classified++
+		}
+	}
+	if classified != 1 {
+		t.Fatalf("batch classified %d messages within quota, want 1", classified)
+	}
+}
+
 func TestInboxZeroRunsOnlyDuringActivatedWorkday(t *testing.T) {
 	state := triage.NewState()
 	state.InboxZero = true

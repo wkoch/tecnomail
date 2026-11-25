@@ -23,6 +23,136 @@ type Classifier interface {
 	Classify(context.Context, triage.AIConfig, string, string) (triage.Suggestion, error)
 }
 
+type AssistSummary struct {
+	Updated, Ineligible, Remaining int
+	QuotaReached, ConfigMissing    bool
+	Err                            error
+}
+
+const assistBatchLimit = 10
+
+// AssistOne reserves one manual assistance call and classifies a single
+// message. Quota, AI configuration and item eligibility are enforced under
+// one store update; the network call runs outside the lock. A classified
+// message consumes one usage for the day even when the model abstains.
+func (w *Worker) AssistOne(ctx context.Context, id string) triage.Suggestion {
+	state, err := w.store.Snapshot()
+	if err != nil || w.classifier == nil {
+		return triage.Suggestion{}
+	}
+	now := w.now()
+	item, ok := state.Items[id]
+	if !ok || !item.AIAssistable() {
+		return triage.Suggestion{}
+	}
+	cfg := state.AI
+	var reserved bool
+	if err := w.store.Update(func(current *triage.State) error {
+		reserved = current.ReserveAssist(id, now)
+		return nil
+	}); err != nil || !reserved {
+		return triage.Suggestion{}
+	}
+	call, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	suggestion, err := w.classifier.Classify(call, cfg, item.Subject, item.Body)
+	if err != nil {
+		return triage.Suggestion{}
+	}
+	if err := w.store.Update(func(current *triage.State) error {
+		current.ApplyAssist(id, cfg.EffectiveModel(), suggestion)
+		return nil
+	}); err != nil {
+		return triage.Suggestion{}
+	}
+	return suggestion
+}
+
+// AssistReview classifies the oldest assistable messages from the manual
+// triage queue. The sweep stops at the batch cap, at a failed reservation or
+// when a classification errors, so one remote failure cannot swallow the
+// remaining daily quota.
+func (w *Worker) AssistReview(ctx context.Context) AssistSummary {
+	var summary AssistSummary
+	state, err := w.store.Snapshot()
+	if err != nil {
+		summary.Err = err
+		return summary
+	}
+	if w.classifier == nil {
+		return summary
+	}
+	cfg := state.AI
+	if !cfg.Enabled || cfg.Key == "" {
+		summary.ConfigMissing = true
+		return summary
+	}
+	var candidates []triage.Item
+	for _, item := range state.Items {
+		if item.Kind == triage.Review && item.AIAssistable() {
+			candidates = append(candidates, item)
+		}
+	}
+	slices.SortFunc(candidates, func(a, b triage.Item) int {
+		return cmp.Or(a.Received.Compare(b.Received), strings.Compare(a.ID, b.ID))
+	})
+	if len(candidates) > assistBatchLimit {
+		candidates = candidates[:assistBatchLimit]
+	}
+	for _, candidate := range candidates {
+		now := w.now()
+		var reserved bool
+		if err := w.store.Update(func(current *triage.State) error {
+			reserved = current.ReserveAssist(candidate.ID, now)
+			return nil
+		}); err != nil {
+			summary.Err = err
+			return summary
+		}
+		if !reserved {
+			// A reservation either needs the daily quota or the message
+			// changed between snapshot and lock; in both cases the sweep
+			// stops without failing the messages already classified.
+			break
+		}
+		call, cancel := context.WithTimeout(ctx, 45*time.Second)
+		suggestion, err := w.classifier.Classify(call, cfg, candidate.Subject, candidate.Body)
+		cancel()
+		if err != nil {
+			summary.Err = err
+			return summary
+		}
+		if err := w.store.Update(func(current *triage.State) error {
+			current.ApplyAssist(candidate.ID, cfg.EffectiveModel(), suggestion)
+			return nil
+		}); err != nil {
+			summary.Err = err
+			return summary
+		}
+		summary.Updated++
+	}
+	summary.Remaining = 0
+	state, err = w.store.Snapshot()
+	if err != nil {
+		summary.Err = err
+		return summary
+	}
+	for _, item := range state.Items {
+		if item.Kind == triage.Review && item.AIAssistable() {
+			summary.Remaining++
+		}
+	}
+	if summary.QuotaReached {
+		return summary
+	}
+	limit := cfg.DailyLimit
+	if limit < 1 || limit > triage.MaxDailyAI {
+		limit = triage.DefaultDailyAI
+	}
+	summary.QuotaReached = state.AIUsage[today(w.now())] >= limit
+	return summary
+}
+
 type Status struct {
 	Active, Running, InHours bool
 	Message                  string

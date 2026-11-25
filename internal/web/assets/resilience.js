@@ -25,7 +25,8 @@
         locked.push(button);
       });
     }, 0);
-    const reset = setTimeout(() => release(), 30000);
+    const patience = Number(form.dataset.patience) || 30000;
+    const reset = setTimeout(() => release(), patience);
     release = () => {
       clearTimeout(timer);
       clearTimeout(reset);

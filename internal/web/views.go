@@ -2,9 +2,12 @@ package web
 
 import (
 	"cmp"
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/mail"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -17,6 +20,7 @@ import (
 	"tecnomail/internal/lan"
 	"tecnomail/internal/openrouter"
 	"tecnomail/internal/triage"
+	"tecnomail/internal/update"
 	"tecnomail/internal/worker"
 )
 
@@ -70,7 +74,18 @@ type page struct {
 	Offset                                                       int
 	Previous, Next                                               string
 	EditDraft, EditKind, EditCategory                            string
-	StartValue, EndValue                                         string
+	// TeachNotice carries POST-redirect feedback and doubles as the draft for
+	// the teaching form: a failed submission keeps what the operator typed.
+	TeachNotice, TeachTerm, TeachKind, TeachCategory string
+	TeachPriority                                    int
+	AssistNotice                                     string
+	TeachSuggested                                   string
+	// CanAssist gates the per-message AI button, CanAssistBatch the review
+	// sweep, and AssistBusy signals a previous attempt already spent today.
+	CanAssist, CanAssistBatch, AssistBusy bool
+	StartValue, EndValue                  string
+	// Update is the newer version this machine may install; Version is running.
+	Update, Version string
 }
 
 var tabs = map[string][2]string{
@@ -92,7 +107,7 @@ func basePage(state triage.State, sess session, status worker.Status, demo bool)
 	hours := state.Hours.Effective()
 	p := page{Hours: hours, CSRF: sess.csrf, Login: state.Login, Configured: (state.Login != "" && state.Secret != "") || demo,
 		Date: dateLabel(now), Exclude: strings.Join(state.Exclude, "\n"), LastSync: state.LastSync, Operation: status,
-		CanActivate: hours.CanActivate(now), Demo: demo, RemoteWrites: state.RemoteWrites, InboxZero: state.InboxZero}
+		CanActivate: hours.CanActivate(now), Demo: demo, Version: update.Version, RemoteWrites: state.RemoteWrites, InboxZero: state.InboxZero}
 	limit := state.AI.DailyLimit
 	if limit == 0 {
 		limit = triage.DefaultDailyAI
@@ -176,17 +191,31 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, sess se
 		return
 	}
 	p := basePage(state, sess, s.worker.Status(), s.demo)
+	p.Update = s.updateOffer(r)
 	p.Queue = queue
 	p.Page, p.Filter, p.Folder, p.Query = queue.View, queue.Category, queue.Folder, queue.Query
 	p.Notice, p.Error = notice, problem
 	p.Title, p.Description = tabs[p.Page][0], tabs[p.Page][1]
+	now := time.Now()
+	p.TeachNotice, p.TeachTerm, p.TeachKind, p.TeachCategory, p.AssistNotice, p.TeachPriority = teachForm(r)
+	if p.Page == "learning" {
+		p.TeachKind = teachKindOr(p.TeachKind, "junk")
+		p.TeachCategory = teachCategoryOr(p.TeachCategory, "Revisão de descarte")
+		p.TeachPriority = 0
+	}
+	p.CanAssistBatch = canAssistBatch(state, now, s.demo)
+	if r.URL.Query().Get("taught") != "" {
+		p.TeachNotice = "Regra criada e aplicada. Novas mensagens com o termo seguem a nova classificação."
+	}
+	if p.AssistNotice != "" {
+		p.AssistNotice = assistNotice(p.AssistNotice)
+	}
 	if p.Page == "organize" {
 		p.Folders = summarizeFolders(state)
 	}
 	if p.Page == "folder" && p.Folder != "" {
 		p.Title = p.Folder
 	}
-	now := time.Now()
 	items := queue.items(state, now)
 	slices.SortFunc(items, func(a, b triage.Item) int {
 		if queue.ByPriority && a.Priority != b.Priority {
@@ -323,6 +352,7 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, sess sessi
 		return
 	}
 	p := basePage(state, sess, s.worker.Status(), s.demo)
+	p.Update = s.updateOffer(r)
 	p.Page, p.Title, p.Error = "settings", "Configurações", message
 	hours := state.Hours.Effective()
 	if s.lan != nil && isLocal(r) && !s.demo {
@@ -570,8 +600,31 @@ func (s *Server) renderItemEdit(w http.ResponseWriter, r *http.Request, sess ses
 		return
 	}
 	p := basePage(state, sess, s.worker.Status(), s.demo)
+	p.Update = s.updateOffer(r)
 	p.Page, p.Title, p.Item, p.Error = "detail", "Mensagem", item, notice
 	p.EditDraft, p.EditKind, p.EditCategory = item.Draft, string(item.Kind), item.Category
+	p.TeachSuggested = triage.SuggestTerm(item.Subject)
+	p.TeachNotice, p.TeachTerm, p.TeachKind, p.TeachCategory, p.AssistNotice, p.TeachPriority = teachForm(r)
+	p.TeachTerm = teachTermOr(p.TeachTerm, p.TeachSuggested)
+	p.TeachKind = teachKindOr(p.TeachKind, string(item.Kind))
+	if p.TeachKind == "review" {
+		p.TeachKind = string(triage.Task)
+	}
+	p.TeachCategory = teachCategoryOr(p.TeachCategory, item.Category)
+	if p.TeachKind == string(triage.Task) && (p.TeachPriority < 1 || p.TeachPriority > 3) {
+		p.TeachPriority = max(item.Priority, 1)
+	}
+	if p.TeachKind != string(triage.Task) {
+		p.TeachPriority = 0
+	}
+	if r.URL.Query().Get("taught") != "" {
+		p.TeachNotice = "Regra criada e aplicada. Novas mensagens com o termo seguem a nova classificação."
+	}
+	if p.AssistNotice != "" {
+		p.AssistNotice = assistNotice(p.AssistNotice)
+	}
+	p.CanAssist = !s.demo && state.AI.Enabled && state.AI.Key != "" && item.AIAssistable()
+	p.AssistBusy = item.AIAttemptDay == time.Now().Format("2006-01-02")
 	if edit != nil {
 		if edit.Correcting {
 			p.EditKind, p.EditCategory = edit.Kind, edit.Category
@@ -758,6 +811,217 @@ func (s *Server) learning(w http.ResponseWriter, r *http.Request, _ session) {
 		return
 	}
 	s.redirect(w, r, "/?view=learning")
+}
+
+func teachForm(r *http.Request) (notice, term, kind, category, assist string, priority int) {
+	query := r.URL.Query()
+	notice = query.Get("teach")
+	term, kind, category, assist = query.Get("term"), query.Get("kind"), query.Get("category"), query.Get("assist")
+	if priority, _ = strconv.Atoi(query.Get("priority")); priority < 0 || priority > 3 {
+		priority = 0
+	}
+	return notice, term, kind, category, assist, priority
+}
+
+func teachKindOr(kind, fallback string) string {
+	if triage.Kind(kind).Valid() {
+		return kind
+	}
+	return fallback
+}
+
+func teachCategoryOr(category, fallback string) string {
+	if strings.TrimSpace(category) == "" {
+		return fallback
+	}
+	return category
+}
+
+func teachTermOr(term, fallback string) string {
+	if strings.TrimSpace(term) == "" {
+		return fallback
+	}
+	return term
+}
+
+func canAssistBatch(state triage.State, now time.Time, demo bool) bool {
+	if demo || !state.AI.Enabled || state.AI.Key == "" {
+		return false
+	}
+	day := now.Format("2006-01-02")
+	for _, item := range state.Items {
+		if item.Kind == triage.Review && item.AIAssistable() && item.AIAttemptDay != day {
+			return true
+		}
+	}
+	return false
+}
+
+func assistNotice(code string) string {
+	switch code {
+	case "ok":
+		return "A IA sugeriu uma classificação. Confira e ajuste se precisar."
+	case "busy":
+		return "Esta mensagem já teve uma tentativa de IA hoje. Tente de novo outro dia."
+	case "empty":
+		return "A fila de triagem manual não tem mensagens para a IA analisar."
+	case "partial":
+		return "A IA classificou parte da fila e atingiu o limite diário. O restante fica para outro dia."
+	case "done":
+		return "A IA analisou a fila de triagem manual. Confira as sugestões."
+	case "failed":
+		return "A IA não respondeu agora. Confira a chave e o limite diário e tente de novo."
+	case "off":
+		return "Habilite a IA nas configurações antes de pedir ajuda."
+	}
+	return ""
+}
+
+// teach validates one operator rule, stores it as accepted-on-sight and
+// re-evaluates untouched review items. Failures redirect back with the draft
+// in the query string so the form keeps what the operator typed.
+func (s *Server) teach(w http.ResponseWriter, r *http.Request, _ session) {
+	back := "/?view=learning"
+	if id := strings.TrimSpace(r.PostForm.Get("item")); id != "" {
+		back = "/item/" + id
+	}
+	keep := func(message string) {
+		values := url.Values{"teach": {message}, "term": {r.PostForm.Get("term")},
+			"kind": {r.PostForm.Get("kind")}, "category": {r.PostForm.Get("category")}, "priority": {r.PostForm.Get("priority")}}
+		separator := "?"
+		if strings.Contains(back, "?") {
+			separator = "&"
+		}
+		s.redirect(w, r, back+separator+values.Encode())
+	}
+	if s.demo {
+		keep("O ensinamento não está disponível na demonstração.")
+		return
+	}
+	kind := triage.Kind(r.PostForm.Get("kind"))
+	// Only tasks carry a priority; the forms send the field for every type.
+	priority := 0
+	if kind == triage.Task {
+		var err error
+		if priority, err = strconv.Atoi(r.PostForm.Get("priority")); err != nil || priority < 1 || priority > 3 {
+			keep("Escolha a prioridade Normal, Média ou Alta para pendências.")
+			return
+		}
+	}
+	var ruleID string
+	if err := s.store.Update(func(state *triage.State) error {
+		var teachErr error
+		ruleID, teachErr = state.Teach(r.PostForm.Get("term"), kind, r.PostForm.Get("category"), priority)
+		return teachErr
+	}); err != nil {
+		keep("Não foi possível criar a regra. Use um termo de 3 a 60 letras, um tipo válido e uma categoria de 2 a 80 caracteres.")
+		return
+	}
+	s.redirect(w, r, back+"?taught="+ruleID)
+}
+
+// assistItem runs one operator-triggered classification for the open message.
+// The worker enforces quota and eligibility; here the handler only maps the
+// outcome to redirect feedback.
+func (s *Server) assistItem(w http.ResponseWriter, r *http.Request, _ session) {
+	id := r.PathValue("id")
+	back := "/item/" + id
+	state, err := s.store.Snapshot()
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	item, ok := state.Items[id]
+	if !ok {
+		s.notFound(w, r)
+		return
+	}
+	switch {
+	case s.demo:
+		s.redirect(w, r, back+"?assist=off")
+		return
+	case !state.AI.Enabled || state.AI.Key == "":
+		s.redirect(w, r, back+"?assist=off")
+		return
+	case !item.AIAssistable():
+		s.redirect(w, r, back+"?assist=busy")
+		return
+	}
+	if item.AIAttemptDay == time.Now().Format("2006-01-02") {
+		s.redirect(w, r, back+"?assist=busy")
+		return
+	}
+	// The model may take longer than the server's usual write deadline.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Minute))
+	ctx, cancel := context.WithTimeout(r.Context(), 50*time.Second)
+	defer cancel()
+	if !s.worker.AssistOne(ctx, id).Valid() {
+		state, err := s.store.Snapshot()
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		next, ok := state.Items[id]
+		if !ok {
+			s.notFound(w, r)
+			return
+		}
+		if next.AIAttemptDay == time.Now().Format("2006-01-02") && next.AnalyzedBy != "" {
+			// The attempt was spent but the model abstained: stay on the
+			// message without pretending a classification exists.
+			s.redirect(w, r, back+"?assist=busy")
+			return
+		}
+		s.redirect(w, r, back+"?assist=failed")
+		return
+	}
+	s.redirect(w, r, back+"?assist=ok")
+}
+
+// batchAssist classifies the oldest assistable messages from the manual
+// triage queue in one sweep. It reports how many messages changed, whether
+// the daily quota stopped the sweep, and surfaces one shared failure.
+func (s *Server) batchAssist(w http.ResponseWriter, r *http.Request, sess session) {
+	state, err := s.store.Snapshot()
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if s.demo || !state.AI.Enabled || state.AI.Key == "" {
+		s.renderDashboard(w, r, sess, readQueue(url.Values{"view": {"review"}}), http.StatusOK, "", assistNotice("off"))
+		return
+	}
+	q := readQueue(url.Values{"view": {"review"}})
+	var eligible int
+	for _, item := range state.Items {
+		if item.Kind == triage.Review && item.AIAssistable() {
+			eligible++
+		}
+	}
+	if eligible == 0 {
+		s.renderDashboard(w, r, sess, q, http.StatusOK, "", assistNotice("empty"))
+		return
+	}
+	// A sweep may take longer than the server's usual write deadline.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
+	ctx, cancel := context.WithTimeout(r.Context(), 100*time.Second)
+	defer cancel()
+	summary := s.worker.AssistReview(ctx)
+	if summary.Err != nil {
+		s.renderDashboard(w, r, sess, q, http.StatusOK,
+			fmt.Sprintf("A IA classificou %d de %d mensagens antes de falhar. Tente de novo.", summary.Updated, eligible), assistNotice("failed"))
+		return
+	}
+	switch {
+	case summary.Updated == 0 && summary.QuotaReached:
+		s.renderDashboard(w, r, sess, q, http.StatusOK, "", "O limite diário da IA foi atingido. Tente de novo outro dia.")
+	case summary.Remaining > 0:
+		s.renderDashboard(w, r, sess, q, http.StatusOK,
+			fmt.Sprintf("A IA classificou %d mensagens. Restam %d na triagem manual.", summary.Updated, summary.Remaining), assistNotice("partial"))
+	default:
+		s.renderDashboard(w, r, sess, q, http.StatusOK,
+			fmt.Sprintf("A IA classificou %d mensagens. Confira as sugestões.", summary.Updated), assistNotice("done"))
+	}
 }
 
 func (s *Server) actionError(w http.ResponseWriter, r *http.Request, err error) {

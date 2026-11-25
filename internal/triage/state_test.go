@@ -35,6 +35,47 @@ func TestLearningRequiresApproval(t *testing.T) {
 	}
 }
 
+func TestTeachAppliesImmediatelyToSubjectAndBody(t *testing.T) {
+	s := NewState()
+	code := Message{UID: 1, Subject: "Seu código de login", Body: "Use 482910 para entrar."}
+	reset := Message{UID: 2, Subject: "Informe de manutenção", Body: "Janela programada para domingo."}
+	s.Ingest([]Message{code, reset})
+	id, err := s.Teach("código de login", Junk, "Revisão de descarte", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rule := s.Rules[id]; !rule.Manual || rule.Status != "accepted" {
+		t.Fatalf("taught rule not active: %+v", rule)
+	}
+	placed := s.Items[code.Key()]
+	if placed.Kind != Junk || placed.Category != "Revisão de descarte" || !placed.Taught {
+		t.Fatalf("taught rule did not place expected message: %+v", placed)
+	}
+	if kept := s.Items[reset.Key()]; kept.Kind != Review || kept.Taught {
+		t.Fatalf("unrelated review message moved: %+v", kept)
+	}
+	for _, bad := range []struct {
+		name     string
+		term     string
+		kind     Kind
+		category string
+		priority int
+	}{
+		{"short", "de", Junk, "Revisão de descarte", 0},
+		{"control", "código\x00login", Junk, "Revisão de descarte", 0},
+		{"category", "código de login", Junk, "x", 0},
+		{"task priority", "código de login", Task, "Acesso e senhas", 0},
+		{"junk priority", "código de login", Junk, "Revisão de descarte", 2},
+	} {
+		if _, err := s.Teach(bad.term, bad.kind, bad.category, bad.priority); err == nil {
+			t.Fatalf("invalid teaching accepted: %s", bad.name)
+		}
+	}
+	if got := SuggestTerm("Reset de sua senha corporativa"); got != "reset" {
+		t.Fatalf("unexpected suggested term %q", got)
+	}
+}
+
 func TestThreadViaSentArrivingLater(t *testing.T) {
 	s := NewState()
 	now := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC)

@@ -14,17 +14,30 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"tecnomail/internal/expresso"
 	"tecnomail/internal/openrouter"
+	"tecnomail/internal/update"
 	"tecnomail/internal/vault"
 	"tecnomail/internal/web"
 	"tecnomail/internal/worker"
 )
 
+// restarted marks a process started by an update from the panel, whose browser
+// tab is already open.
+const restarted = "TECNOMAIL_RESTARTED"
+
+var errRestart = errors.New("reinício após atualização")
+
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	err := run(os.Args[1:])
+	if errors.Is(err, errRestart) {
+		// run has returned, so the port and the vault lock are already free.
+		err = update.Relaunch(os.Args[1:], restarted+"=1")
+	}
+	if err != nil {
 		log.Fatal(err)
 	}
 }
@@ -63,6 +76,8 @@ func runWithListener(args []string, listenTCP func(string, string) (net.Listener
 	key := flags.String("tls-key", "", "chave do certificado HTTPS em PEM")
 	dir := flags.String("data-dir", defaultDir, "pasta de dados locais")
 	demo := flags.Bool("demo", false, "abrir uma caixa sintética isolada no loopback")
+	noUpdate := flags.Bool("no-update", false, "não procurar nem instalar atualizações")
+	version := flags.Bool("version", false, "mostrar a versão e sair")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -72,9 +87,25 @@ func runWithListener(args []string, listenTCP func(string, string) (net.Listener
 	if flags.NArg() != 0 {
 		return errors.New("argumentos inesperados. Use -h")
 	}
+	if *version {
+		fmt.Println(update.Version)
+		return nil
+	}
 	public, err := panelURL(*listen, *origin, *cert, *key, *demo)
 	if err != nil {
 		return err
+	}
+	var updater *update.Updater
+	if !*demo && !*noUpdate {
+		// Builds without a version or signing key simply do not update.
+		updater, _ = update.New()
+	}
+	if updater != nil {
+		update.Cleanup()
+		// Updating before the vault opens loses no session or daily activation.
+		if installAtStartup(updater) {
+			return errRestart
+		}
 	}
 	var store *vault.Store
 	var scanner worker.Scanner
@@ -106,6 +137,9 @@ func runWithListener(args []string, listenTCP func(string, string) (net.Listener
 		ui.EnableLocalNetwork()
 		defer ui.CloseLocalNetwork()
 	}
+	if updater != nil {
+		ui.EnableUpdates(updater)
+	}
 	listener, err := listenTCP("tcp", *listen)
 	if err != nil {
 		return err
@@ -121,6 +155,18 @@ func runWithListener(args []string, listenTCP func(string, string) (net.Listener
 		defer close(done)
 		process.Run(ctx)
 	}()
+	var restart atomic.Bool
+	if updater != nil {
+		go updater.Watch(ctx, 6*time.Hour)
+		go func() {
+			select {
+			case <-updater.Restart():
+				restart.Store(true)
+				stop()
+			case <-ctx.Done():
+			}
+		}()
+	}
 	httpDone := make(chan struct{})
 	go func() {
 		defer close(httpDone)
@@ -135,7 +181,7 @@ func runWithListener(args []string, listenTCP func(string, string) (net.Listener
 	if code := ui.SetupCode(); code != "" {
 		fmt.Printf("Código inicial do cofre: %s\n", code)
 	}
-	if len(args) == 0 {
+	if len(args) == 0 && os.Getenv(restarted) == "" {
 		openBrowser(public.String())
 	}
 	if public.Scheme == "https" {
@@ -147,9 +193,39 @@ func runWithListener(args []string, listenTCP func(string, string) (net.Listener
 	<-done
 	<-httpDone
 	if errors.Is(err, http.ErrServerClosed) {
+		if restart.Load() {
+			return errRestart
+		}
 		return nil
 	}
 	return err
+}
+
+type installer interface {
+	Check(context.Context) (string, error)
+	Install(context.Context) error
+}
+
+// installAtStartup reports whether a newer version was installed. Any failure
+// leaves the current version running.
+func installAtStartup(updater installer) bool {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	version, err := updater.Check(ctx)
+	if err != nil {
+		fmt.Printf("Atualização não verificada: %v.\n", err)
+		return false
+	}
+	if version == "" {
+		return false
+	}
+	fmt.Printf("Baixando o Tecnomail %s…\n", version)
+	if err := updater.Install(ctx); err != nil {
+		fmt.Printf("Atualização não instalada: %v. Seguindo com a versão atual.\n", err)
+		return false
+	}
+	fmt.Printf("Tecnomail %s instalado. Reiniciando…\n", version)
+	return true
 }
 
 func panelURL(listen, origin, cert, key string, demo bool) (*url.URL, error) {

@@ -1,0 +1,2 @@
+# Chave pública Ed25519 das atualizações (base64).
+QmURZG2zYJTV7hjpS1dRVnHlZPlz7cpScSuwYyti/z0=

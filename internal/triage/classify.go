@@ -70,10 +70,33 @@ func classifyKind(m Message, rules map[string]Rule) Item {
 		return set(Task, "Incidentes", "Sinais de indisponibilidade de um serviço de TI.", 3)
 	}
 
+	// Taught terms match any contiguous occurrence in subject and body, so
+	// phrases such as "reset de senha" keep working when the operator adds
+	// a rule straight from a message instead of single subject tokens.
+	taught := make([]Rule, 0, len(rules))
 	keys := make([]string, 0, len(rules))
 	for id, rule := range rules {
+		if rule.taught() {
+			taught = append(taught, rule)
+			continue
+		}
 		if rule.Status == "accepted" && rule.Priority == 0 && rule.Kind.Valid() {
 			keys = append(keys, id)
+		}
+	}
+	sort.Slice(taught, func(i, j int) bool {
+		if len(taught[i].Term) != len(taught[j].Term) {
+			return len(taught[i].Term) > len(taught[j].Term)
+		}
+		return taught[i].Term < taught[j].Term
+	})
+	for _, rule := range taught {
+		if strings.Contains(text, rule.Term) {
+			priority := 0
+			if rule.Kind == Task {
+				priority = max(rule.Priority, 1)
+			}
+			return set(rule.Kind, rule.Category, "Regra criada por você: termo “"+rule.Term+"”.", priority).markTaught()
 		}
 	}
 	sort.Strings(keys)
@@ -108,7 +131,7 @@ func classifyKind(m Message, rules map[string]Rule) Item {
 }
 
 func applyLearnedPriority(item Item, rules map[string]Rule) Item {
-	if item.Kind != Task || item.PriorityAdjusted {
+	if item.Kind != Task || item.PriorityAdjusted || item.Taught {
 		return item
 	}
 	var priority int

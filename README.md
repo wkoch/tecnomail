@@ -1,4 +1,4 @@
-# Tecnomail 0.3.5
+# Tecnomail 0.4.0
 
 Painel interno do GTEC para operar a caixa `tecnologia@appa.pr.gov.br`. O programa roda no terminal e serve a interface voltada para computadores desktop pela rede interna. O executável Go incorpora templates, HTMX, componentes com o tema shadcn/ui adaptado para HTML renderizado no servidor, fontes e o driver SQLite. O computador precisa manter o processo aberto. JavaScript, estilos e fontes são servidos pelo próprio aplicativo.
 
@@ -20,13 +20,40 @@ Por padrão, apenas a máquina que executa o programa tem acesso. Se outros comp
 
 O modo padrão usa um único IPv4 privado desta máquina e permite conexões HTTPS de endereços privados. Os parâmetros avançados de inicialização continuam disponíveis em `-h` para instalações com certificado corporativo. Use uma estação com hora e fuso locais corretos.
 
+## Atualizações
+
+Os binários publicados verificam a última release do GitHub ao abrir e, depois, a cada seis horas.
+
+- **Ao abrir**, uma versão nova é baixada, instalada e iniciada antes do login. Sem rede ou em caso de falha, o programa segue com a versão atual.
+- **Com o painel aberto**, um aviso oferece **Atualizar e reiniciar** no navegador da máquina que executa o programa. O reinício trava o cofre: entre de novo e reative a análise.
+
+O programa só instala arquivos listados em um manifesto assinado com Ed25519, confere tamanho e SHA-256, recusa versões iguais ou anteriores e testa o novo executável antes da troca. O executável substituído fica ao lado com o sufixo `.old` até a próxima abertura. A pasta do programa precisa permitir gravação. Use `-no-update` para desligar. Compilações locais (`make run`, `go build` sem versão) e a demonstração não se atualizam. Versões até 0.3.5 precisam ser trocadas manualmente uma última vez.
+
+O repositório é privado. O binário publicado leva embutido um token do GitHub para ler as releases, e qualquer pessoa com o arquivo consegue extraí-lo. Distribua os binários somente para quem pode ler o código. Use um token *fine-grained*, limitado a este repositório, com **Contents: Read-only**. Se o token expirar ou for revogado, gere outro, publique uma versão nova e troque o executável manualmente.
+
+### Preparar a máquina que publica (uma vez)
+
+1. Crie o token em [Fine-grained tokens](https://github.com/settings/personal-access-tokens/new), salve em `~/.config/tecnomail-release/token` com permissão 600 e confira com `make check-token`.
+2. Execute `make signing-key` e inclua `internal/update/pubkey.txt` no commit. A chave privada fica em `~/.config/tecnomail-release/signing.key`. Guarde uma cópia segura: sem ela, as instalações existentes deixam de aceitar atualizações, e quem a obtiver pode assinar versões que elas aceitam.
+
+### Publicar uma versão
+
+Com as alterações em commit e enviadas ao GitHub, e o GitHub CLI autenticado:
+
+```bash
+make publish VERSION=1.2.3
+```
+
+O comando compila e assina os binários e cria a release `v1.2.3` como a mais recente.
+
 ## Operação
 
 1. Em **Pendências**, clique em **Ativar hoje**. De segunda a sexta, a análise roda no horário configurado em **Configurações → Horário de análise**, conforme o relógio da estação. O padrão é **08:00–18:00**. Você pode definir início e fim entre **00:00 e 23:59**, com o fim sempre posterior ao início e no mesmo dia. Alterações salvas valem na hora. A autorização vale para a data corrente e é descartada ao reiniciar. Clique em **Pausar análise** para cancelar o ciclo em andamento. O painel continua acessível com a análise parada.
 2. A varredura prioriza a caixa de entrada e alterna as demais pastas elegíveis. Os ciclos começam a cada cinco minutos. A primeira leitura de uma pasta começa pelos UIDs mais recentes e os ciclos seguintes avançam pelo histórico. A Lixeira reconhecida pelo IMAP, os nomes padrão, suas subpastas, a quarentena do Tecnomail e a pasta agregada `\All` são excluídas da varredura. Use **Outras pastas a excluir** para nomes locais personalizados. O aplicativo baixa uma prévia textual limitada, sem baixar anexos. Obtém metadados de Enviados e Rascunhos para distinguir correspondência de novas demandas.
 3. Revise a fila por prioridade e categoria. Abra uma mensagem para preservar a classificação, concluir, corrigir, arquivar ou preparar um rascunho. **Arquivar no histórico** tira a mensagem da fila e a mantém pesquisável no Histórico; o e-mail continua no Expresso. Para reabrir, corrija o tipo da mensagem. Um rascunho salvo aparece na aba **Rascunhos**. As ações manuais no Expresso são configuradas separadamente.
 4. A análise sinaliza retornos usando `In-Reply-To`, inclusive quando a resposta intermediária está em Enviados. Assunto e remetente coincidentes em um intervalo de 30 dias podem indicar recorrência. Um atendimento simples de acesso concluído há 30 dias pode aparecer em **Revisão após 30 dias** se a análise não identificou retornos ou recorrência. A decisão fica com o operador.
-5. Corrija classificações para ensinar o Tecnomail. Correções semelhantes em pelo menos dois assuntos geram uma proposta na aba **Aprendizados**. Uma proposta aprovada passa a influenciar novas mensagens. O descarte de uma proposta é lembrado entre ciclos.
+5. Corrija classificações para ensinar o Tecnomail. Correções semelhantes em pelo menos dois assuntos geram uma proposta na aba **Aprendizados**. Uma proposta aprovada passa a influenciar novas mensagens. O descarte de uma proposta é lembrado entre ciclos. Também é possível **ensinar uma regra** na própria mensagem ou em **Aprendizados**: ela vale na hora para novas mensagens com o termo e para as que aguardam triagem.
+6. Com a IA habilitada, peça uma classificação para uma mensagem ou para a fila de **Triagem manual** (até 10 por vez, dentro do limite diário).
 
 O padrão de persistência é `Tecnomail` dentro do diretório de configuração do usuário, por exemplo `~/.config/Tecnomail` no Linux e `%APPDATA%\Tecnomail` no Windows. Use `-data-dir` para escolher outro local. Ao reiniciar, é necessário entrar com a senha para desbloquear novamente o cofre. Encerrar a sessão web invalida a sessão, enquanto a autorização diária pode continuar até a pausa ou o horário de corte.
 
@@ -91,6 +118,8 @@ go vet ./...
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "-s -w" -o dist/tecnomail-linux-amd64 ./cmd/tecnomail
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "-s -w" -o dist/tecnomail-windows-amd64.exe ./cmd/tecnomail
 ```
+
+Para publicar uma versão com atualização automática, use `make release` (veja **Atualizações**).
 
 ## Testes
 

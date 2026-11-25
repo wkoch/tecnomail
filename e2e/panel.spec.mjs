@@ -110,8 +110,9 @@ test('classificação manual, conclusão e rascunho sem execução de HTML da me
     await page.getByRole('link', { name: 'Conferir cadastro externo' }).click();
     await expect(page.getByText(/window\.tecnomailInjected/)).toBeVisible();
     expect(await page.evaluate(() => window.tecnomailInjected)).toBeUndefined();
-    await page.getByLabel('Tipo').selectOption('task');
-    await page.getByLabel('Categoria').fill('Equipamentos');
+    const correction = page.locator('form').filter({ has: page.getByRole('button', { name: 'Salvar classificação' }) });
+    await correction.getByLabel('Tipo').selectOption('task');
+    await correction.getByLabel('Categoria').fill('Equipamentos');
     await page.getByRole('button', { name: 'Salvar classificação' }).click();
     await expect(page.getByText('Pendência · Equipamentos')).toBeVisible();
     await page.getByRole('button', { name: 'Marcar concluída' }).click();

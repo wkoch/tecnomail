@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"testing"
+)
 
 func TestPanelBindDefaultsAndLANRequireTLS(t *testing.T) {
 	tests := []struct {
@@ -20,5 +24,33 @@ func TestPanelBindDefaultsAndLANRequireTLS(t *testing.T) {
 		if tc.want == "" && err == nil || tc.want != "" && (err != nil || u.String() != tc.want) {
 			t.Errorf("listen=%s origin=%s -> %v %v, want %s", tc.listen, tc.origin, u, err, tc.want)
 		}
+	}
+}
+
+type fakeInstaller struct {
+	version              string
+	checkErr, installErr error
+}
+
+func (f fakeInstaller) Check(context.Context) (string, error) { return f.version, f.checkErr }
+func (f fakeInstaller) Install(context.Context) error         { return f.installErr }
+
+func TestStartupUpdateNeverBlocksTheCurrentVersion(t *testing.T) {
+	broken := errors.New("offline")
+	for name, tc := range map[string]struct {
+		in   fakeInstaller
+		want bool
+	}{
+		"current":        {fakeInstaller{}, false},
+		"check failed":   {fakeInstaller{checkErr: broken}, false},
+		"install failed": {fakeInstaller{version: "2.0.0", installErr: broken}, false},
+		"installed":      {fakeInstaller{version: "2.0.0"}, true},
+	} {
+		if got := installAtStartup(tc.in); got != tc.want {
+			t.Errorf("%s: restart=%v", name, got)
+		}
+	}
+	if err := run([]string{"-version"}); err != nil {
+		t.Fatal(err)
 	}
 }

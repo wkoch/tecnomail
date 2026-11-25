@@ -2,11 +2,18 @@ package triage
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
+
+var errTeach = errors.New("ensinamento inválido")
+
+const maxTeachCategory = 80
 
 type Kind string
 
@@ -67,6 +74,7 @@ type Item struct {
 	FollowUp, Recurring               bool
 	Manual, Learned                   bool
 	PriorityAdjusted                  bool
+	Taught                            bool
 	AnalyzedBy, AIAttemptDay          string
 	RemoteLocation, DraftOnExpresso   MailRef
 	Quarantined, KeepInbox, AutoMoved bool
@@ -85,6 +93,11 @@ type Rule struct {
 	Kind
 	Priority, Count int
 	Status          string
+	Manual          bool
+}
+
+func (r Rule) taught() bool {
+	return r.Manual && r.Status == "accepted" && r.Term != "" && r.Kind.Valid()
 }
 
 type State struct {
@@ -330,6 +343,68 @@ func (s *State) SetPriority(id string, priority int) {
 
 func (r Rule) group() string {
 	return fmt.Sprintf("%s:%s:%d", r.Kind, r.Category, r.Priority)
+}
+
+// markTaught flags items already placed by an operator rule so priority
+// discovery and AI assistance leave them alone instead of overriding intent.
+func (i Item) markTaught() Item {
+	i.Taught, i.Learned = true, true
+	return i
+}
+
+// SuggestTerm picks a normalized subject word as the default teaching term:
+// the first word with five or more letters that the automatic discovery does
+// not skip. Multi-word phrases remain available through the free-text field.
+func SuggestTerm(subject string) string {
+	for _, word := range strings.FieldsFunc(subjectKey(subject), func(r rune) bool { return !unicode.IsLetter(r) }) {
+		switch word {
+		case "sobre", "para", "estou", "preciso", "pedido", "solicitacao", "requisicao", "novo", "nova", "resposta", "obrigado":
+			continue
+		}
+		if len([]rune(word)) >= 5 {
+			return word
+		}
+	}
+	return ""
+}
+
+// Teach creates an operator rule that applies immediately: the returned ID
+// lets the caller name the vault entry. Term matching is normalized like the
+// rest of the classifier, priority clamps to the valid range, and only review
+// items that were classified automatically are re-evaluated.
+func (s *State) Teach(term string, kind Kind, category string, priority int) (string, error) {
+	term = normalized(strings.Join(strings.Fields(term), " "))
+	if len([]rune(term)) < 3 || len([]rune(term)) > 60 || strings.IndexFunc(term, unicode.IsControl) >= 0 || !kind.Valid() {
+		return "", errTeach
+	}
+	label := strings.TrimSpace(category)
+	if len([]rune(label)) < 2 || len([]rune(label)) > maxTeachCategory ||
+		!utf8.ValidString(label) || strings.IndexFunc(label, unicode.IsControl) >= 0 {
+		return "", errTeach
+	}
+	if kind == Task {
+		if priority < 1 || priority > 3 {
+			return "", errTeach
+		}
+	} else if priority != 0 {
+		return "", errTeach
+	}
+	rule := Rule{Term: term, Kind: kind, Category: label, Priority: priority, Status: "accepted", Manual: true}
+	rule.ID = fmt.Sprintf("manual-%x", sha256.Sum256([]byte(rule.Term+"\x00"+string(rule.Kind)+"\x00"+rule.Category+"\x00"+fmt.Sprint(rule.Priority))))
+	if s.Rules == nil {
+		s.Rules = map[string]Rule{}
+	}
+	s.Rules[rule.ID] = rule
+	for id, item := range s.Items {
+		if item.Kind != Review || item.Manual || item.Taught {
+			continue
+		}
+		if placed := classify(item.Message, s.Rules); placed.Taught {
+			placed.Draft, placed.Manual, placed.ResolvedAt, placed.SupersededBy = item.Draft, item.Manual, item.ResolvedAt, item.SupersededBy
+			s.Items[id] = placed
+		}
+	}
+	return rule.ID, nil
 }
 
 // Discover proposes at most one rule per repeated correction. A proposal is

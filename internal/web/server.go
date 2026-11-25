@@ -36,6 +36,12 @@ type mailActions interface {
 	Apply(context.Context, string, string, triage.MailAction) error
 }
 
+type updates interface {
+	Available() string
+	Install(context.Context) error
+	RequestRestart()
+}
+
 type Server struct {
 	store  *vault.Store
 	worker *worker.Worker
@@ -45,6 +51,7 @@ type Server struct {
 	host   string
 	secure bool
 	demo   bool
+	update updates
 
 	mu          sync.Mutex
 	setupCode   string
@@ -86,6 +93,44 @@ func (s *Server) EnableLocalNetwork() {
 	s.lan = lan.New(s.store, func(host string) http.Handler { return s.handler(host, true) })
 }
 
+// EnableUpdates offers newer versions on this machine's panel. Call it before
+// serving requests.
+func (s *Server) EnableUpdates(u updates) { s.update = u }
+
+// updateOffer is the version this request may install. Restarting the program
+// is reserved to the machine that runs it.
+func (s *Server) updateOffer(r *http.Request) string {
+	if s.update == nil || !isLocal(r) {
+		return ""
+	}
+	return s.update.Available()
+}
+
+func (s *Server) installUpdate(w http.ResponseWriter, r *http.Request, _ session) {
+	if s.update == nil || !isLocal(r) {
+		s.fail(w, r, problem{Status: http.StatusForbidden, Title: "Atualização indisponível aqui",
+			Message: "Atualize o Tecnomail pelo navegador da máquina que executa o programa."})
+		return
+	}
+	version := s.update.Available()
+	if version == "" {
+		s.redirect(w, r, "/")
+		return
+	}
+	// The download outlives the server's usual write deadline. Recorders used in
+	// tests have no deadline to extend.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(4 * time.Minute))
+	// A closed tab must not abandon a half-finished installation.
+	if err := s.update.Install(context.WithoutCancel(r.Context())); err != nil {
+		s.fail(w, r, problem{Status: http.StatusServiceUnavailable, Title: "Atualização não instalada",
+			Message: "A versão atual continua em uso: " + err.Error() + "."})
+		return
+	}
+	s.render(w, http.StatusOK, "updated", version)
+	// Shutdown waits for this response before the new process starts.
+	s.update.RequestRestart()
+}
+
 func (s *Server) CloseLocalNetwork() {
 	if s.lan != nil {
 		s.lan.Close()
@@ -120,9 +165,13 @@ func (s *Server) handler(host string, fromLAN bool) http.Handler {
 	mux.HandleFunc("GET /settings/network/certificate", s.auth(s.downloadCertificate))
 	mux.HandleFunc("POST /activate", s.auth(s.activate))
 	mux.HandleFunc("POST /pause", s.auth(s.pause))
+	mux.HandleFunc("POST /update", s.auth(s.installUpdate))
 	mux.HandleFunc("GET /item/{id}", s.auth(s.itemPage))
 	mux.HandleFunc("POST /item/{id}", s.auth(s.changeItem))
+	mux.HandleFunc("POST /item/{id}/assist", s.auth(s.assistItem))
 	mux.HandleFunc("POST /item/{id}/expresso", s.auth(s.mailAction))
+	mux.HandleFunc("POST /learning", s.auth(s.teach))
+	mux.HandleFunc("POST /learning/batch-assist", s.auth(s.batchAssist))
 	mux.HandleFunc("POST /learning/{id}", s.auth(s.learning))
 	mux.HandleFunc("/", s.auth(func(w http.ResponseWriter, r *http.Request, _ session) { s.notFound(w, r) }))
 	protected := http.NewCrossOriginProtection().Handler(mux)

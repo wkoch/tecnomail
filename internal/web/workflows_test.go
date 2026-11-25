@@ -118,6 +118,36 @@ func TestOperatorActionsAndOrganization(t *testing.T) {
 	request("POST", "/learning/equipment", url.Values{"decision": {"accepted"}}, 303)
 	request("POST", "/learning/promotion", url.Values{"decision": {"rejected"}}, 303)
 	request("POST", "/learning/promotion", url.Values{"decision": {"accepted"}}, 400)
+
+	// Teaching from the panel creates an active rule right away.
+	request("POST", "/learning", url.Values{"term": {"código de login"}, "kind": {"junk"}, "category": {"Revisão de descarte"}}, 303)
+	request("POST", "/learning", url.Values{"term": {"xy"}, "kind": {"junk"}, "category": {"Revisão de descarte"}}, 303)
+	taught, err := store.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	manual := false
+	for _, rule := range taught.Rules {
+		if rule.Manual && rule.Term == "codigo de login" && rule.Status == "accepted" {
+			manual = true
+		}
+	}
+	if !manual {
+		t.Fatalf("taught rule was not stored: %+v", taught.Rules)
+	}
+	// The forms always send a priority: it counts for tasks and is ignored otherwise.
+	request("POST", "/learning", url.Values{"term": {"oferta relampago"}, "kind": {"junk"}, "category": {"Revisão de descarte"}, "priority": {"2"}}, 303)
+	request("POST", "/learning", url.Values{"term": {"impressora parada"}, "kind": {"task"}, "category": {"Suporte geral"}, "priority": {"3"}}, 303)
+	if after, err := store.Snapshot(); err != nil || len(after.Rules) != len(taught.Rules)+2 {
+		t.Fatalf("rules with a priority field were refused: %+v, %v", after.Rules, err)
+	}
+	learning := request("GET", "/?view=learning", nil, 200).Body.String()
+	if !strings.Contains(learning, `name="priority"`) {
+		t.Fatal("the learning form cannot teach a task")
+	}
+	if !strings.Contains(learning, "codigo de login") || !strings.Contains(learning, "Em uso") {
+		t.Fatal("taught rule missing from learning view")
+	}
 	final, err := store.Snapshot()
 	if err != nil || !final.Items["offer"].Quarantined || final.Items["review"].Draft != "rascunho local" ||
 		!final.Items["review"].DraftOnExpresso.Valid() || !final.Items["review"].Manual || final.Items["review"].Kind != triage.Task ||

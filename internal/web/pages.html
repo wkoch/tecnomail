@@ -53,6 +53,19 @@
 </body></html>
 {{end}}
 
+{{define "updated"}}
+{{template "head" "Atualização instalada"}}
+<body class="access-page" hx-history="false">
+{{template "icons" .}}
+<main class="access-card">
+  {{template "brand"}}
+  <div class="access-copy"><h1>Atualização instalada</h1><p>O Tecnomail {{.}} está reiniciando. Aguarde alguns segundos, entre de novo e reative a análise.</p></div>
+  <div class="actions problem-actions"><a class="button primary" href="/login">Entrar{{template "icon" "arrow"}}</a></div>
+  <footer>{{template "icon" "shield"}} Versão conferida pela assinatura</footer>
+</main>
+</body></html>
+{{end}}
+
 {{define "shell"}}
 <body hx-history="false">
 {{template "icons" .}}
@@ -100,6 +113,13 @@
   <div class="breadcrumbs"><span>Tecnomail</span>{{template "icon" "right"}}<strong title="{{.Title}}">{{.Title}}</strong></div>
   <div class="top-detail">{{if .Demo}}<span class="demo-tag">Demonstração</span>{{end}}{{template "icon" "calendar"}}{{.Date}}</div>
 </header>
+{{if .Update}}<div class="update-banner" role="status">
+  <p><strong>Tecnomail {{.Update}} disponível.</strong> Atualizar reinicia o programa: entre de novo e reative a análise.</p>
+  <form method="post" action="/update" data-patience="240000">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button class="button primary">{{template "icon" "refresh"}} Atualizar e reiniciar</button>
+  </form>
+</div>{{end}}
 {{end}}
 
 {{define "dashboard"}}
@@ -173,7 +193,17 @@
 {{define "queue"}}
 <section class="panel queue-panel" aria-labelledby="queue-title">
   <header class="queue-top"><div><h2 id="queue-title">{{if .Filter}}{{.Filter}}{{else if eq .Page "tasks"}}Fila de atendimento{{else}}Mensagens{{end}}</h2>
-    {{if eq .Page "tasks"}}<p>Ordenada por prioridade e chegada.</p>{{end}}</div>
+    {{if eq .Page "tasks"}}<p>Ordenada por prioridade e chegada.</p>
+    {{else if eq .Page "review"}}<p>Mensagens que precisam de uma classificação.</p>{{end}}</div>
+    <div class="queue-side">
+    {{if eq .Page "review"}}
+      {{if .AssistNotice}}<p class="alert" role="status">{{.AssistNotice}}</p>{{end}}
+      {{if .CanAssistBatch}}<form method="post" action="/learning/batch-assist" data-patience="120000">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <button class="button primary">{{template "icon" "spark"}} Pedir ajuda da IA na fila</button>
+      </form>{{else if not .Demo}}<p class="muted setting-help">A IA analisa as mensagens mais antigas primeiro, até 10 por vez, dentro do limite diário.</p>{{end}}
+    {{end}}
+    </div>
     <form class="search" method="get" action="/" hx-get="/" hx-target="#content" hx-push-url="true">
       <input type="hidden" name="view" value="{{.Page}}">
       {{if .Folder}}<input type="hidden" name="folder" value="{{.Folder}}">{{end}}
@@ -211,16 +241,30 @@
 {{define "rules"}}
 <section class="panel rules-panel">
   <div class="queue-top"><div><h2>Sugestões de classificação</h2><p>Regras aprovadas passam a classificar novas mensagens.</p></div></div>
+  {{if .TeachNotice}}<p class="alert {{if eq .TeachNotice "Regra criada e aplicada. Novas mensagens com o termo seguem a nova classificação."}}alert-ok{{end}}" role="status">{{.TeachNotice}}</p>{{end}}
+  {{if .AssistNotice}}<p class="alert" role="status">{{.AssistNotice}}</p>{{end}}
+  {{if not .Demo}}<section class="panel disposition teach-form">
+    <div class="side-title"><h2>Ensinar uma regra</h2><span class="small-icon violet">{{template "icon" "spark"}}</span></div>
+    <p class="muted setting-help">A regra nasce aprovada e vale na hora: mensagens com o termo seguem a classificação escolhida, inclusive as que estão na triagem manual.</p>
+    <form method="post" action="/learning" class="form-stack">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label>Termo ou expressão<input required minlength="3" maxlength="60" name="term" dir="auto" value="{{.TeachTerm}}" placeholder="código de login"></label>
+      <label>Classificar como<select name="kind"><option value="junk" {{if eq .TeachKind "junk"}}selected{{end}}>Descarte sugerido</option><option value="task" {{if eq .TeachKind "task"}}selected{{end}}>Pendência</option><option value="history" {{if eq .TeachKind "history"}}selected{{end}}>Histórico</option></select></label>
+      <label>Categoria<input required maxlength="80" name="category" dir="auto" value="{{.TeachCategory}}"></label>
+      <label>Prioridade (só para pendências)<select name="priority"><option value="1" {{if eq .TeachPriority 1}}selected{{end}}>Normal</option><option value="2" {{if eq .TeachPriority 2}}selected{{end}}>Média</option><option value="3" {{if eq .TeachPriority 3}}selected{{end}}>Alta</option></select></label>
+      <button class="button outline">{{template "icon" "check"}} Ensinar e aplicar</button>
+    </form>
+  </section>{{end}}
   {{if .Rules}}
   {{range .Rules}}<article class="rule">
     <span class="tile-icon violet">{{template "icon" "spark"}}</span>
-    <div class="rule-text"><h3>Assuntos com a palavra “{{.Term}}”</h3>
-    <p>Sugerir {{kindName .Kind}} · {{.Category}} · {{.Count}} {{plural .Count "assunto corrigido" "assuntos corrigidos"}}</p></div>
+    <div class="rule-text"><h3>{{if .Manual}}Mensagens com “{{.Term}}”{{else}}Assuntos com a palavra “{{.Term}}”{{end}}</h3>
+    <p>{{if .Manual}}Regra criada por você · {{kindName .Kind}} · {{.Category}}{{else}}Sugerir {{kindName .Kind}} · {{.Category}} · {{.Count}} {{plural .Count "assunto corrigido" "assuntos corrigidos"}}{{end}}</p></div>
     {{if eq .Status "pending"}}<form method="post" action="/learning/{{.ID}}" class="actions">
       <input type="hidden" name="csrf" value="{{$.CSRF}}">
       <button class="button outline" name="decision" value="rejected">Descartar sugestão</button>
       <button class="button primary" name="decision" value="accepted">{{template "icon" "check"}} Aprovar</button>
-    </form>{{else}}<span class="status {{if eq .Status "accepted"}}running{{end}}"><i></i>{{if eq .Status "accepted"}}Aprovada{{else}}Descartada{{end}}</span>{{end}}
+    </form>{{else}}<span class="status {{if eq .Status "accepted"}}running{{end}}"><i></i>{{if eq .Status "accepted"}}{{if .Manual}}Em uso{{else}}Aprovada{{end}}{{else}}Descartada{{end}}</span>{{end}}
   </article>{{end}}
   {{else}}<div class="empty"><span class="tile-icon violet">{{template "icon" "spark"}}</span><h3>Nenhuma sugestão de aprendizado</h3><p>A análise procura padrões nas suas correções de triagem.</p></div>{{end}}
 </section>
@@ -308,6 +352,7 @@
   </section>
   <script src="/assets/hours.js" defer></script>
 </div>
+<p class="app-version muted">Tecnomail {{if eq .Version "dev"}}em desenvolvimento{{else}}{{.Version}}{{end}}</p>
 {{template "shellEnd"}}
 {{end}}
 
@@ -388,6 +433,38 @@
         <label>Categoria<input required maxlength="80" name="category" dir="auto" value="{{.EditCategory}}"></label>
         <button class="button outline" name="action" value="correct">Salvar classificação</button>
       </form>
+    </section>{{end}}
+    {{if and (not .CanVerify) (not .Item.Outgoing) (not .Item.DraftFolder) (not .Item.Quarantined)}}
+    {{if or .CanAssist .AssistBusy .AssistNotice}}
+    <section class="panel disposition">
+      <div class="side-title"><h2>Pedir ajuda da IA</h2><span class="small-icon violet">{{template "icon" "spark"}}</span></div>
+      <div class="disposition-meta">
+        {{if .AssistNotice}}<p class="alert" role="status">{{.AssistNotice}}</p>{{end}}
+        {{if .Item.AnalyzedBy}}<p>Última análise: {{.Item.AnalyzedBy}}.</p>{{end}}
+      </div>
+      {{if .CanAssist}}<form method="post" action="/item/{{.Item.ID}}/assist" class="form-stack" data-patience="60000">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <button class="button outline">{{template "icon" "spark"}} Classificar com a IA</button>
+      </form>{{else if .AssistBusy}}<p class="muted setting-help">A IA já tentou analisar esta mensagem hoje. O limite diário protege a cota do OpenRouter.</p>
+      {{else}}<p class="muted setting-help"><a href="/settings">Habilite a IA</a> para pedir uma sugestão de classificação.</p>{{end}}
+    </section>{{end}}{{end}}
+    {{if and (not .Item.Outgoing) (not .Item.DraftFolder)}}
+    <section class="panel disposition">
+      <div class="side-title"><h2>Ensinar a IA</h2><span class="small-icon violet">{{template "icon" "spark"}}</span></div>
+      <div class="disposition-meta">
+        {{if .TeachNotice}}<p class="alert {{if or (eq .TeachNotice "Regra criada e aplicada. Novas mensagens com o termo seguem a nova classificação.")}}alert-ok{{end}}" role="status">{{.TeachNotice}}</p>{{end}}
+        <p>Mensagens com o termo seguem a classificação escolhida. Vale na hora.</p>
+      </div>
+      {{if not .Demo}}<form method="post" action="/learning" class="form-stack">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="item" value="{{.Item.ID}}">
+        <label>Termo ou expressão<input required minlength="3" maxlength="60" name="term" dir="auto" value="{{.TeachTerm}}" placeholder="código de login"></label>
+        {{if .TeachSuggested}}<p class="muted setting-help">Sugestão do assunto: “{{.TeachSuggested}}”. Troque pela expressão exata se preferir.</p>{{end}}
+        <label>Classificar como<select name="kind"><option value="task" {{if eq .TeachKind "task"}}selected{{end}}>Pendência</option><option value="history" {{if eq .TeachKind "history"}}selected{{end}}>Histórico</option><option value="junk" {{if eq .TeachKind "junk"}}selected{{end}}>Descarte sugerido</option></select></label>
+        <label>Categoria<input required maxlength="80" name="category" dir="auto" value="{{.TeachCategory}}"></label>
+        <label>Prioridade (só para pendências)<select name="priority"><option value="1" {{if eq .TeachPriority 1}}selected{{end}}>Normal</option><option value="2" {{if eq .TeachPriority 2}}selected{{end}}>Média</option><option value="3" {{if eq .TeachPriority 3}}selected{{end}}>Alta</option><option value="0" {{if eq .TeachPriority 0}}selected{{end}}>Sem prioridade</option></select></label>
+        <button class="button outline">{{template "icon" "check"}} Ensinar e aplicar</button>
+      </form>{{else}}<p class="muted setting-help">O ensinamento não está disponível na demonstração.</p>{{end}}
     </section>{{end}}
   </aside>
   </div>
